@@ -1,0 +1,19 @@
+Testes das caixas traseiras e demonstrações Dolby Atmos
+
+Comece com o volume baixo na soundbar. Use o modo Standard para conferir a posição das caixas. Abra os arquivos pelo Prisma. Em Mais, selecione a saída HDMI e o modo Automático. Para passthrough, use 100% no Prisma e velocidade 1×. Pressione A para conferir o formato enviado e confira o visor da soundbar para saber como ela o reconheceu.
+
+Os dois arquivos Teste traseiras usam um tom de 480 Hz a −36 dBFS. Há três segundos de silêncio no início e dois segundos entre os tons. Evite aumentar o volume nas pausas.
+
+PCM 7.1 — traseira esquerda, traseira direita, lateral esquerda, lateral direita.
+DD Plus 5.1 — surround esquerdo, surround direito. Para comparar, use Mais → Modo de áudio → PCM multicanal e depois volte ao Automático.
+
+As duas demonstrações Dolby Atmos 5.1.2 originais usam ruído como sinal de identificação. O primeiro sinal começa aos 11 segundos no TrueHD e aos 12 segundos no DD Plus. As demonstrações originais ficam na pasta de testes local e não acompanham o ZIP do Prisma.
+
+TrueHD (MKV)
+https://drive.google.com/uc?export=download&id=1xChUW5pjmDJeUEpZQDzJCmPCIY3e0-zj
+
+Dolby Digital Plus (MP4)
+https://www.heimkino-atmos.de/wp-content/uploads/2021/06/dolby-test-tones_5_1_2.mp4
+
+Referência dos sinais técnicos
+https://github.com/r-htpc/wiki/blob/master/wiki/audio.md

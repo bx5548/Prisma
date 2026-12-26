@@ -1,0 +1,1590 @@
+<!doctype html>
+<html lang="pt-BR">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Prisma • Cinema</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: #f7f6fc;
+      background: #0d0d14;
+      font:
+        15px "Segoe UI",
+        sans-serif;
+      --mint: #9bf2d0;
+      --dim: #aaaabc;
+    }
+    header,
+    .row,
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    header {
+      padding: 20px 5%;
+      border-bottom: 1px solid #ffffff12;
+      justify-content: space-between;
+    }
+    b.logo {
+      font-size: 20px;
+      letter-spacing: 4px;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+    }
+    .logo:before {
+      content: "";
+      width: 32px;
+      height: 29px;
+      clip-path: polygon(50% 0, 100% 100%, 64% 100%, 48% 62%, 32% 100%, 0 100%);
+      background: linear-gradient(110deg, #a395ff, #98ffd1);
+    }
+    button,
+    input,
+    select,
+    a {
+      font: inherit;
+      color: inherit;
+      border-radius: 10px;
+      border: 1px solid #ffffff16;
+      background: #23232f;
+      padding: 11px 16px;
+      max-width: 100%;
+      text-decoration: none;
+    }
+    button,
+    a,
+    select {
+      cursor: pointer;
+    }
+    button:hover,
+    a:hover {
+      background: #373749;
+    }
+    button.primary {
+      background: var(--mint);
+      color: #101a18;
+      font-weight: 650;
+    }
+    button.primary:hover {
+      background: white;
+    }
+    nav button {
+      color: var(--dim);
+      border: 0;
+      background: none;
+    }
+    nav .active {
+      background: #ffffff0e;
+      color: var(--mint);
+    }
+    #fullscreen {
+      display: grid;
+      place-items: center;
+      padding: 11px;
+    }
+    #fullscreen[aria-pressed="true"] {
+      color: var(--mint);
+    }
+    @media (max-width: 960px) {
+      header { padding-inline: 3%; }
+      nav { gap: 4px; }
+      nav button { padding-inline: 10px; }
+    }
+    main {
+      width: 90%;
+      margin: 30px auto 70px;
+      max-width: 1550px;
+    }
+    .hero {
+      padding: clamp(28px, 3.2vw, 54px);
+      border-radius: 24px;
+      background:
+        radial-gradient(ellipse at 95% 120%, #327c80, transparent 50%),
+        linear-gradient(120deg, #25213a, #131326 80%);
+      position: relative;
+      overflow: hidden;
+      isolation: isolate;
+    }
+    .hero:after {
+      content: "";
+      position: absolute;
+      right: 5%;
+      top: -20%;
+      height: 155%;
+      width: 44%;
+      background: repeating-radial-gradient(
+        ellipse at center,
+        transparent 0 9px,
+        #c8baff52 10px,
+        transparent 11px 18px
+      );
+      transform: rotate(-38deg) skewX(20deg);
+      mask-image: linear-gradient(100deg, transparent, #000);
+      z-index: -1;
+    }
+    h1 {
+      font-size: clamp(28px, 4vw, 60px);
+      line-height: 1.1;
+      letter-spacing: -0.045em;
+      margin: 15px 0;
+      overflow-wrap: anywhere;
+    }
+    h2 {
+      margin: 30px 0 18px;
+      letter-spacing: -0.6px;
+    }
+    p,
+    small,
+    label {
+      color: var(--dim);
+      line-height: 1.55;
+    }
+    small {
+      font-size: 13px;
+    }
+    .hero p {
+      max-width: 520px;
+      margin-bottom: 26px;
+      color: #cac9da;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .hero.featured {
+      background-size: cover;
+      background-position: center 32%;
+    }
+    .hero.featured:after { display: none }
+    .hero h1 { max-width: 70% }
+    .shelf-head { margin: 30px 0 12px }
+    .shelf-head h2 { margin: 0 }
+    .shelf-head button {
+      border-radius: 50%;
+      font-size: 24px;
+      padding: 0;
+      width: 34px;
+      height: 34px;
+      line-height: 26px;
+    }
+    .rail {
+      display: flex;
+      align-items: start;
+      gap: 16px;
+      overflow-x: auto;
+      scroll-snap-type: x proximity;
+      scrollbar-width: thin;
+      scrollbar-color: #46465b transparent;
+      padding: 5px 3px 12px;
+    }
+    .rail > .card {
+      flex: 0 0 clamp(150px, 14vw, 210px);
+      scroll-snap-align: start;
+    }
+    .rail > .local { flex-basis: clamp(210px, 20vw, 300px) }
+    .rail p { margin: 0 }
+    .rail .card:hover, .card:focus-visible {
+      background: none;
+      color: var(--mint);
+    }
+    .card:hover .art, .card:focus-visible .art {
+      outline: 2px solid var(--mint);
+      outline-offset: -2px;
+    }
+    .eyebrow {
+      font-size: 11px;
+      color: var(--mint);
+      font-weight: bold;
+      letter-spacing: 2.5px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(158px, 1fr));
+      gap: 22px 16px;
+      margin: 18px 0;
+    }
+    .card {
+      background: none;
+      padding: 0;
+      border: none;
+      text-align: left;
+      overflow: hidden;
+      align-self: start;
+    }
+    .art {
+      aspect-ratio: 2/3;
+      border-radius: 13px;
+      overflow: hidden;
+      background: linear-gradient(135deg, #343451, #163435);
+      display: grid;
+      place-items: center;
+      position: relative;
+      font-size: 36px;
+      color: var(--mint);
+    }
+    .local .art {
+      aspect-ratio: 16/10;
+    }
+    .art img {
+      position: absolute;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .card strong {
+      display: block;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin: 10px 0 4px;
+    }
+    .card:hover .art {
+      box-shadow: inset 0 0 0 2px var(--mint);
+    }
+    #results {
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 205px), 1fr));
+    }
+    #results .card { container-type: inline-size; }
+    #results .art { border-radius: 13px 13px 0 0; }
+    .score-strip {
+      border-radius: 0 0 13px 13px;
+      display: flex;
+      justify-content: space-evenly;
+      align-items: center;
+      padding: 8px 1px;
+      background: #1c1e25;
+      border-top: 1px solid #ffffff16;
+      color: #fafafa;
+      font-size: clamp(14px, 7cqw, 17px);
+      font-weight: 400;
+      line-height: 1.2;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .score-strip > span {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.27em;
+    }
+    .score-strip .imdb { font-size: 0.68em; padding: 1px 2px; border-radius: 3px; }
+    .score-strip svg { height: 1.1em; width: 1.1em; }
+    .metacritic {
+      display: grid;
+      place-items: center;
+      width: 1.12em;
+      height: 1.12em;
+      background: #172c48;
+      color: white;
+      border: 0.1em solid #ffda50;
+      border-radius: 50%;
+      font: bold 0.96em/0.85 Arial, sans-serif;
+      transform: rotate(-40deg);
+    }
+    .score-strip b { font-weight: inherit; }
+    #results .card:is(:hover, :focus-visible) .score-strip { background: #1e3333; }
+    .panel {
+      background: #171720;
+      padding: 22px;
+      border-radius: 16px;
+      margin: 18px 0;
+      overflow-wrap: anywhere;
+    }
+    .grow {
+      flex: 1;
+      min-width: 160px;
+    }
+    .muted {
+      color: var(--dim);
+    }
+    video {
+      background: black;
+      width: 100%;
+      max-height: 64vh;
+      min-height: 230px;
+      border-radius: 14px;
+      margin: 14px 0;
+    }
+    label select {
+      display: block;
+      color: white;
+      margin-top: 6px;
+    }
+    #toast {
+      position: fixed;
+      bottom: 22px;
+      left: 5%;
+      max-width: 90%;
+      background: #423149;
+      color: white;
+      padding: 16px;
+      border-radius: 10px;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+      z-index: 5;
+    }
+    #toast:empty {
+      display: none;
+    }
+    progress {
+      accent-color: var(--mint);
+    }
+    .pill {
+      color: #cdc8f9;
+      font-size: 13px;
+      padding: 8px 12px;
+      background: #2b2842;
+      border-radius: 8px;
+    }
+    input[type="range"] {
+      accent-color: var(--mint);
+      padding: 0;
+    }
+    button:disabled {
+      opacity: 0.5;
+    }
+
+    body:has(.film) header {
+      background: rgb(10 11 18 / 72%);
+      backdrop-filter: blur(18px);
+    }
+    .backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      background: radial-gradient(ellipse at 80% 25%, #283449, #0d0d14 75%);
+    }
+    .backdrop img {
+      position: absolute;
+      top: 64px;
+      left: 21%;
+      width: 100%;
+      height: calc(100% - 64px);
+      object-fit: cover;
+      object-position: center 15%;
+      mask-image: linear-gradient(90deg, transparent, black 24%), linear-gradient(transparent, black 42px);
+      mask-composite: intersect;
+    }
+    .backdrop:after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background:
+        linear-gradient(90deg, #090a12e6, #090a12c2 36%, #090a12a6 51%, #090a1214 70%),
+        linear-gradient(0deg, #090a1299, transparent 62%);
+    }
+    .film {
+      max-width: min(690px, 58%);
+      margin: 24px 0 0;
+      color: white;
+      text-shadow: 0 1px 6px #000b;
+      overflow-wrap: anywhere;
+    }
+    .film h1 {
+      display: flex;
+      align-items: center;
+      min-height: clamp(88px, 8vw, 134px);
+      margin: 0 0 20px;
+    }
+    .film h1 img {
+      max-width: min(100%, 470px);
+      max-height: clamp(110px, 10vw, 162px);
+      filter: drop-shadow(0 3px 10px #0009);
+    }
+    .facts, .ratings, .ratings > span {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .facts { font-weight: 600; }
+    .facts > span + span:before {
+      content: "•";
+      color: #ffffff85;
+      margin-right: 8px;
+    }
+    .ratings { margin-top: 14px; gap: 16px; }
+    .ratings b { font-size: 16px; }
+    .ratings small { color: #dedee8; margin-left: -6px; }
+    .imdb {
+      font: 900 14px "Segoe UI", sans-serif;
+      letter-spacing: -0.6px;
+      background: #f5c518;
+      color: #111;
+      padding: 1px 5px 2px;
+      border-radius: 4px;
+      text-shadow: none;
+    }
+    .tomatoes {
+      font-size: 14px;
+      border-left: 1px solid #ffffff45;
+      padding-left: 16px;
+    }
+    #desc { color: #eeeef5; line-height: 1.58; margin: 16px 0 20px; }
+    #desc:empty, #episodes:empty { display: none; }
+    #episodes { margin-top: 20px; max-width: 740px; }
+    .film button, #back, #episodes select, #filterSource {
+      background: rgb(10 11 18 / 72%);
+      backdrop-filter: blur(16px);
+    }
+    .film button, #back, #episodes select, #filterSource, .source {
+      border: 1px solid #ffffff29;
+      box-shadow: inset 0 1px 0 #ffffff08, 0 4px 16px #0001;
+    }
+    #back { padding: 8px 14px; }
+    .film button:hover, #back:hover { background: #343644cf; }
+    #episodes option { background: #171720; }
+    .source-head {
+      margin: 34px 0 16px;
+      justify-content: space-between;
+      text-shadow: 0 1px 6px #000c;
+    }
+    .source-head h2 { margin: 0; }
+    #searchSources { flex: 1 1 380px; max-width: 590px; }
+    #filterSource::placeholder { color: #c9cad4; }
+    #count { color: #f1f1f6; font-size: 14px; }
+    @media (max-width: 950px) {
+      .film { max-width: min(100%, 560px); }
+      .backdrop:after { background: linear-gradient(90deg, #090a12f2, #090a1299 66%, #090a1244); }
+    }
+    #sources {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 365px), 1fr));
+      gap: 14px;
+    }
+    .source {
+      padding: 19px 20px;
+      text-align: left;
+      background: rgb(10 11 18 / 60%);
+      backdrop-filter: blur(10px);
+      border-radius: 16px;
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      min-width: 0;
+    }
+    .source:hover,
+    .source:focus-visible {
+      background: rgb(24 34 43 / 72%);
+      border-color: #9bf2d080;
+    }
+    .source strong,
+    .source small,
+    .source span {
+      display: block;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .source strong {
+      font-size: 16px;
+      margin: 0 0 9px;
+      color: white;
+    }
+    .source small {
+      font-size: 14px;
+      line-height: 1.52;
+      color: #e0e1eb;
+    }
+    .source .by {
+      font-size: 12px;
+      color: var(--mint);
+      margin-top: 11px;
+    }
+    .source .body {
+      align-self: flex-start;
+      flex: 1;
+      min-width: 0;
+    }
+    .source .arrow {
+      flex: none;
+      text-align: center;
+      border-radius: 50%;
+      background: #9bf2d017;
+      color: var(--mint);
+      width: 41px;
+      line-height: 41px;
+    }
+    .source:hover .arrow, .source:focus-visible .arrow {
+      background: var(--mint);
+      color: #101a18;
+    }
+    [hidden] { display:none !important }
+    #searchSources[hidden],
+    .source[hidden] {
+      display: none;
+    }
+    details {
+      border-top: 1px solid #ffffff1a;
+      padding-top: 14px;
+      margin-top: 15px;
+    }
+    summary {
+      cursor: pointer;
+      color: var(--mint);
+    }
+    #stats {
+      white-space: pre-line;
+      font-variant-numeric: tabular-nums;
+    }
+    #chosen {
+      white-space: pre-line;
+      overflow-wrap: anywhere;
+    }
+      .pad :is(button,input,select,a):focus {
+      outline: 4px solid var(--mint) !important;
+      outline-offset: -3px;
+      box-shadow: inset 0 0 0 5px #101522;
+      scroll-margin: 18px;
+    }
+    .pad-editor { width:min(820px,88vw); max-height:78vh; background:#161923; color:white; border:1px solid #505766; border-radius:20px; padding:28px }
+    .pad-editor::backdrop { background:#050611d9 }
+    .pad-editor > button { display:block; width:100%; margin:6px 0; text-align:left }
+    .pad-editor output { display:block; background:#090b11; padding:14px; min-height:1.5em; overflow:auto; white-space:pre; font-size:24px; margin-bottom:16px }
+    .keys { display:grid; grid-template-columns:repeat(10,1fr); gap:7px }
+    .keys button { font-size:20px; padding:12px 0 }
+    .keys button:nth-last-child(-n+3) { grid-column:span 3 }
+  </style>
+  <header>
+    <b class="logo">PRISMA</b>
+    <nav></nav>
+    <div class="row">
+      <button class="primary" id="open">＋ Abrir vídeo</button>
+      <button id="fullscreen" aria-label="Tela cheia" aria-pressed="false" title="Tela cheia (F11)">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5" />
+        </svg>
+      </button>
+    </div>
+  </header>
+  <main></main>
+  <div role="status" id="toast"></div>
+  <script>
+    const $ = (s) => document.querySelector(s),
+      root = $("main"),
+      enc = encodeURIComponent;
+    const esc = (s) =>
+      String(s ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt() + ";");
+    const web = (u) => {
+      try {
+        let a = new URL(u);
+        return a.protocol === "https:" && !a.username && !a.password
+          ? a.href
+          : "";
+      } catch {
+        return "";
+      }
+    };
+    let flash,
+      db,
+      sys,
+      screenId = 0,
+      cleanup = () => {},
+      queued = Promise.resolve(),
+      tab = 0;
+    function aim(el) {
+      if (!el) return;
+      document.body.classList.add("pad");
+      el.focus({preventScroll:true});
+      el.scrollIntoView({block:"nearest", inline:"nearest", behavior:"instant"});
+    }
+    for (const event of ["pointerdown","keydown"])
+      document.addEventListener(event, () => document.body.classList.remove("pad"), true);
+
+    function padEditor(field) {
+      const panel = document.createElement("dialog");
+      panel.className = "pad-editor";
+      document.body.append(panel);
+      panel.onclose = () => { panel.remove(); aim(field); };
+      const title = document.createElement("h2");
+      title.textContent = field.placeholder || field.ariaLabel || "Escolher opção";
+      panel.append(title);
+      panel.showModal();
+      if (field.matches("select")) {
+        let start;
+        for (const option of field.options) {
+          if (option.disabled || option.hidden) continue;
+          const choice = btn(panel, option.text, () => {
+            panel.close();
+            field.selectedIndex = option.index;
+            field.dispatchEvent(new Event("change"));
+          });
+          if (option.selected) start = choice;
+        }
+        aim(start || panel.querySelector("button"));
+        return;
+      }
+      const preview = document.createElement("output");
+      preview.textContent = field.value;
+      panel.append(preview);
+      const keys = document.createElement("div");
+      keys.className = "keys";
+      panel.append(keys);
+      for (const letter of "abcdefghijklmnopqrstuvwxyz0123456789.-:/")
+        btn(keys, letter, () => {
+          preview.textContent += letter;
+          preview.scrollLeft = preview.scrollWidth;
+        });
+      btn(keys, "Espaço", () => preview.textContent += " ");
+      btn(keys, "⌫ X", () => preview.textContent = preview.textContent.slice(0,-1), "del");
+      btn(keys, "OK ☰", () => {
+        panel.close();
+        field.value = preview.textContent;
+        field.dispatchEvent(new Event("input"));
+        if (field.id === "search" && field.value) $("#find").click();
+      }, "primary");
+      aim(keys.firstChild);
+    }
+
+    function padNavigate(key) {
+      document.body.classList.add("pad");
+      const panel = $("dialog[open]");
+      if (panel) {
+        if (key === "b") return panel.close();
+        if (key === "x") return panel.querySelector(".del")?.click();
+        if (key === "menu") return panel.querySelector(".primary")?.click();
+      } else {
+        if (key === "lb" || key === "rb") return go((tab + (key === "lb" ? 3 : 1)) % 4);
+        if (key === "b") {
+          if ($("#back")) return $("#back").click();
+          if (tab) return go(0);
+          return aim($("nav .active"));
+        }
+        if (key === "y" && $("#search")) return padEditor($("#search"));
+        if (key === "menu") return aim($("nav .active"));
+      }
+      const nodes = [...(panel || document).querySelectorAll("button,input,select,a[href]")]
+        .filter(el => !el.disabled && el.getClientRects().length && !el.closest(".shelf-head"));
+      const current = document.activeElement;
+      if (!nodes.includes(current)) return aim(nodes[0]);
+      if (key === "a") {
+        if (current.matches("select,input")) return padEditor(current);
+        return current.click();
+      }
+      const horizontal = key === "left" || key === "right";
+      if (!horizontal && key !== "up" && key !== "down") return;
+      const sign = key === "left" || key === "up" ? -1 : 1;
+      const r = current.getBoundingClientRect();
+      let best, score = Infinity;
+      for (const el of nodes) {
+        const t = el.getBoundingClientRect();
+        const dx = t.left + t.width/2 - r.left - r.width/2;
+        const dy = t.top + t.height/2 - r.top - r.height/2;
+        const forward = sign * (horizontal ? dx : dy);
+        if (forward < 2) continue;
+        const sameRow = t.top < r.bottom && t.bottom > r.top;
+        if (horizontal !== sameRow) continue;
+        if (!horizontal && el.closest(".rail")) {
+          const bounds = el.closest(".rail").getBoundingClientRect();
+          if (t.right <= bounds.left || t.left >= bounds.right) continue;
+        }
+        const cost = forward + Math.abs(horizontal ? dy : dx) * .65;
+        if (cost < score) { best = el; score = cost; }
+      }
+      aim(best);
+    }
+    function notice(s) {
+      clearTimeout(flash);
+      $("#toast").textContent = s;
+      flash = setTimeout(() => ($("#toast").textContent = ""), 10000);
+    }
+    window.onunhandledrejection = (e) => {
+      if (e.reason.name != "AbortError") notice(e.reason.message);
+    };
+    async function api(k, body, signal) {
+      let r = await fetch(k, { method: "POST", body, signal });
+      if (!r.ok) throw Error(await r.text());
+      return r.text();
+    }
+    function save() {
+      let b = JSON.stringify(db);
+      queued = queued
+        .then(() => api("save", b))
+        .catch((e) => notice(e.message));
+    }
+    function opt(a) {
+      return a
+        .map(
+          ([v, t]) => '<option value="' + esc(v) + '">' + esc(t) + "</option>",
+        )
+        .join("");
+    }
+    function btn(el, text, fn, cl = "") {
+      let b = document.createElement("button");
+      b.className = cl;
+      b.textContent = text;
+      b.onclick = fn;
+      el.append(b);
+      return b;
+    }
+    function view(html) {
+      cleanup();
+      cleanup = () => {};
+      screenId++;
+      root.innerHTML = html;
+      scrollTo(0, 0);
+      $("nav").replaceChildren();
+      ["Início", "Explorar", "Biblioteca", "Complementos"].forEach((s, i) =>
+        btn($("nav"), s, () => go(i), tab == i ? "active" : ""),
+      );
+      if (document.body.classList.contains("pad")) aim($("#back") || $("nav .active"));
+      return screenId;
+    }
+    function go(i = tab) {
+      tab = i;
+      [home, explore, library, settings][i]();
+    }
+    const cinemeta = "https://v3-cinemeta.strem.io";
+    const tmdb = "https://tmdb.elfhosted.com/pt-BR";
+    const opensubs = "https://opensubtitles-v3.strem.io/manifest.json";
+    const manifest = base => base + "/manifest.json";
+    const defaults = new Map([[manifest(tmdb), "TMDB · Português (Brasil)"],
+      [manifest(cinemeta), "Cinemeta"], [opensubs, "OpenSubtitles v3"]]);
+    function catalogItems(data, base, type) {
+      return (data.metas || []).filter(x => x.id).slice(0,120).map(x => ({
+        id:x.id, name:x.name || x.id, type, base, poster:x.poster,
+        releaseInfo:x.releaseInfo || x.year, description:x.description,
+        background:x.background, logo:x.logo, genres:x.genres || x.genre,
+        runtime:x.runtime, imdbRating:x.imdbRating, imdb_id:x.imdb_id ||
+          x.links?.find(l => l.category === "imdb")?.url?.match(/tt\d+/)?.[0]
+      }));
+    }
+    const tomatoIcon = `<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+      <ellipse cx="12" cy="13.5" rx="10.5" ry="9" fill="#ff483e"/>
+      <path d="M12 5Q9 1 5 2l3 3-6 2 7 1 3 4 2-4 7-1-6-2 3-4z" fill="#81cd62"/>
+    </svg>`;
+    function cards(sel, items) {
+      let el = $(sel);
+      el.replaceChildren();
+      if (!items.length) {
+        el.innerHTML = "<p>Nenhum título encontrado.</p>";
+        return;
+      }
+      const strips = [];
+      for (let x of items) {
+        const poster = web(x.origin?.title?.background) || web(x.poster) || web(x.origin?.title?.poster);
+        let b = btn(
+          el,
+          "",
+          () => (x.local || x.url ? player(x) : detail(x, null, b)),
+          "card " + (x.local || x.url ? "local" : ""),
+        );
+        b.title = x.name;
+        b.dataset.media = x.id;
+        b.innerHTML =
+          '<div class="art">▷' +
+          (poster
+            ? '<img alt="" loading="lazy" src="' + esc(poster) + '">'
+            : "") +
+          "</div><strong>" +
+          esc(x.name) +
+          "</strong><small>" +
+          esc(
+            (db.pos[x.id] ? clock(db.pos[x.id]) + " · " : "") +
+              (x.local
+                ? "Neste PC"
+                : x.url
+                  ? "Streaming"
+                  : x.releaseInfo || x.year || x.type),
+          ) +
+          "</small>";
+        let im = b.querySelector("img");
+        if (im) im.onerror = () => im.remove();
+        if (sel === "#results") {
+          const strip = document.createElement("div");
+          strip.className = "score-strip";
+          strip.innerHTML = `
+            <span title="IMDb"><span class="imdb">IMDb</span><b></b></span>
+            <span title="Metacritic"><span class="metacritic" aria-hidden="true">m</span><b></b></span>
+            <span title="Rotten Tomatoes">${tomatoIcon}<b></b></span>`;
+          b.querySelector(".art").after(strip);
+          const [imdb, mc, rt] = strip.querySelectorAll("b");
+          strips.push({id:x.imdb_id || x.id, rating:x.imdbRating, imdb, mc, rt});
+        }
+      }
+      if (strips.length) showRatings(strips);
+    }
+    const shelves = new Map();
+    async function shelf(id, n) {
+      const el = $("#" + id), source = $("#" + id + "-source");
+      el.textContent = "Carregando filmes…";
+      const providers = [tmdb, cinemeta].filter(base => db.addons.includes(manifest(base)));
+      for (const base of providers) {
+        const cat = base === tmdb ? "tmdb." + id : id === "top" ? "top" : "year";
+        const url = base + "/catalog/movie/" + cat + ".json";
+        try {
+          let entry = shelves.get(url);
+          if (!entry || Date.now() - entry.time > 600000) {
+            const items = catalogItems(await remote(url), base, "movie");
+            if (!items.length) continue;
+            entry = {items, time:Date.now()};
+            shelves.set(url, entry);
+          }
+          if (n !== screenId) return;
+          source.textContent = base === tmdb ? "TMDB" : "Cinemeta";
+          cards("#" + id, entry.items.slice(0, 20));
+          if (id === "top") {
+            const movie = entry.items[0], hero = $(".hero");
+            const art = web(movie.background);
+            if (art) {
+              hero.classList.add("featured");
+              hero.style.backgroundImage = 'linear-gradient(90deg,#0e1019 0%,#0e1019ed 24%,#0e101999 54%,#0e10191c),linear-gradient(0deg,#0e101966,transparent),url("' + art + '")';
+            }
+            $(".hero h1").textContent = movie.name;
+            $(".hero p").textContent = movie.description || "";
+            $(".hero .eyebrow").textContent = ["EM DESTAQUE", movie.releaseInfo].filter(Boolean).join("  ·  ");
+            $("#play").textContent = "Ver detalhes";
+            $("#play").onclick = () => detail(movie);
+          }
+          return;
+        } catch { if (n !== screenId) return; }
+      }
+      if (n !== screenId) return;
+      el.textContent = providers.length ? "Catálogo indisponível." : "Ative o TMDB ou o Cinemeta.";
+      if (providers.length) btn(el, "Tentar novamente", () => shelf(id, n));
+      else btn(el, "Complementos", () => go(3));
+    }
+    function home() {
+      const rows = [["recent","Vistos recentemente"],["top","Filmes populares"],["latest","Lançamentos recentes"]];
+      const n = view(`
+        <section class="hero"><span class="eyebrow">PRISMA CINEMA</span>
+          <h1>Sua sessão começa aqui.</h1><p>Abra um vídeo deste PC ou explore o catálogo.</p>
+          <div class="row"><button class="primary" id="play">Abrir arquivo</button><button id="browse">Explorar catálogo</button></div>
+        </section>
+        <div class="panel row"><input id="link" class="grow" placeholder="Cole um link HTTPS direto de vídeo"><button id="url">Abrir link</button></div>
+        ${rows.map(([id,label]) => `<section><div class="row shelf-head"><h2 class="grow">${label}</h2><small id="${id}-source"></small>
+          <button aria-label="Anteriores em ${label}" hidden>‹</button><button aria-label="Próximos em ${label}" hidden>›</button></div>
+          <div class="rail" id="${id}" aria-live="polite"></div></section>`).join("")}`);
+      const observer = new ResizeObserver(entries => {
+        for (const {target} of entries) target.onscroll();
+      });
+      cleanup = () => observer.disconnect();
+      for (const [id] of rows) {
+        const rail = $("#" + id);
+        const [prev,next] = rail.previousElementSibling.querySelectorAll("button");
+        rail.onscroll = () => {
+          prev.hidden = next.hidden = rail.scrollWidth <= rail.clientWidth;
+          prev.disabled = rail.scrollLeft < 1;
+          next.disabled = rail.scrollLeft + rail.clientWidth >= rail.scrollWidth - 1;
+        };
+        prev.onclick = () => rail.scrollBy({left:-rail.clientWidth * .85, behavior:"smooth"});
+        next.onclick = () => rail.scrollBy({left:rail.clientWidth * .85, behavior:"smooth"});
+        observer.observe(rail);
+        if (id !== "recent") shelf(id,n);
+      }
+      $("#play").onclick = () => $("#open").click();
+      $("#browse").onclick = () => go(1);
+      $("#url").onclick = () => {
+        let url = web($("#link").value);
+        if (!url) return notice("Use um endereço HTTPS válido.");
+        player({
+          url,
+          id: url,
+          name: new URL(url).pathname.split("/").pop() || new URL(url).hostname,
+        });
+      };
+      if (db.history.length) cards("#recent", db.history.slice(0, 10));
+      else
+        $("#recent").innerHTML =
+          "<p>Os filmes e episódios que você assistir aparecerão aqui.</p>";
+    }
+    function library() {
+      view(
+        '<div class="row"><h2 class="grow">Minha biblioteca</h2><input id="filter" placeholder="Filtrar títulos"></div><div id="lib" class="grid"></div><h2>Histórico</h2><button id="erase">Limpar histórico e posições</button><div class="grid" id="hist"></div>',
+      );
+      let refresh = () =>
+        cards(
+          "#lib",
+          db.favs.filter((x) =>
+            x.name.toLowerCase().includes($("#filter").value.toLowerCase()),
+          ),
+        );
+      $("#filter").oninput = refresh;
+      refresh();
+      cards("#hist", db.history);
+      $("#erase").onclick = () => {
+        db.history = [];
+        db.pos = {};
+        save();
+        library();
+      };
+    }
+    function fav(x) {
+      let b = $("#fav"),
+        has = () => db.favs.some((y) => y.id == x.id);
+      function draw() {
+        b.textContent = has()
+          ? "✓ Remover da biblioteca"
+          : "＋ Minha biblioteca";
+      }
+      draw();
+      b.onclick = () => {
+        if (has()) db.favs = db.favs.filter((y) => y.id != x.id);
+        else db.favs.unshift(x);
+        save();
+        draw();
+      };
+    }
+    async function remote(u) {
+      let r = await fetch(u, {
+        signal: AbortSignal.timeout(15000),
+        credentials: "omit",
+      });
+      if (!r.ok) throw Error("HTTP " + r.status);
+      return r.json();
+    }
+    function supports(m, k) {
+      return (m.resources || []).some((v) => (v.name || v) == k);
+    }
+    async function manifests() {
+      return (
+        await Promise.all(
+          db.addons.filter(u => u !== opensubs).map(async (u) => {
+            try {
+              return { ...(await remote(u)), base: u.slice(0, -14) };
+            } catch {
+              return null;
+            }
+          }),
+        )
+      ).filter(Boolean);
+    }
+    async function settings() {
+      let n = view(
+        '<h2>Complementos</h2><p>Instale somente serviços de confiança. Os complementos recebem suas buscas ou identificadores de títulos. As URLs ficam salvas neste PC.</p><div class="row"><input id="manifest" class="grow" placeholder="https://…/manifest.json"><button id="install">Instalar</button></div><div id="addons"></div><h2>Reprodução</h2><div class="panel"><span class="eyebrow">PRISMA 0.9.8 · WINDOWS</span><h3>Player integrado · Direct3D 11</h3><label>Modo de abertura <select id="opening"><option value="dv">Priorizar Dolby Vision</option><option value="auto">Automático do Media Foundation</option></select></label><p>Para vídeos HEVC compatíveis, o Prisma lê o cabeçalho e solicita o perfil Dolby Vision antes da reprodução. Se a abertura falhar, tenta novamente em modo automático. A preferência vale para o próximo vídeo.</p><p>Prioridade de fontes anunciadas • Dolby Vision → Dolby Vision + HDR → HDR → demais. Durante o filme, abra Mais → Diagnóstico para conferir a faixa e a resolução. O modo de saída depende dos codecs, da fonte e do monitor.</p><p>Áudio · O modo automático prioriza o áudio espacial ativo no Windows. Em Mais, escolha a saída e o modo de áudio. Para enviar a faixa à soundbar, prefira passthrough HDMI com volume do Prisma em 100% e velocidade 1×. Ajuste o volume no receptor. Pressione A para conferir a saída e escolher a faixa.</p><p>Espaço para pausar · ← e → para saltar 10 s · F11 para tela cheia em todo o Prisma · Esc para sair da tela cheia ou voltar.</p></div>',
+      );
+      $("#opening").value=db.automatic?"auto":"dv";
+      $("#opening").onchange=e=>{db.automatic=e.target.value==="auto";save();};
+      $("#install").onclick = async () => {
+        let u = web(
+          $("#manifest")
+            .value.trim()
+            .replace(/^stremio:\/\//, "https://"),
+        );
+        if (!u.endsWith("/manifest.json"))
+          return notice("Informe o endereço HTTPS de manifest.json.");
+        let m = await remote(u);
+        if (!m.id || !m.resources) throw Error("Manifesto inválido");
+        if (!db.addons.includes(u)) db.addons.push(u);
+        save();
+        if (n == screenId) settings();
+      };
+      for (const [u, label] of defaults) {
+        if (db.addons.includes(u)) continue;
+        btn($("#addons"), "＋ " + label, () => {
+          db.addons.push(u);
+          save();
+          settings();
+        });
+      }
+      for (let u of db.addons) {
+        let el = document.createElement("div");
+        el.className = "panel row";
+        el.innerHTML =
+          '<strong class="grow">' + esc(new URL(u).hostname) + "</strong>";
+        $("#addons").append(el);
+        btn(el, "Remover", () => {
+          db.addons = db.addons.filter((a) => a != u);
+          save();
+          settings();
+        });
+        if (defaults.has(u)) el.firstChild.textContent = defaults.get(u);
+        if (u === opensubs) {
+          const note = document.createElement("small");
+          note.textContent = "O menu Legendas consulta o ID do filme ou episódio no OpenSubtitles.";
+          el.append(note);
+        }
+        remote(u)
+          .then(
+            (m) =>
+              (el.firstChild.textContent =
+                (defaults.get(u) || m.name) + " · " + new URL(u).hostname),
+          )
+          .catch(() => (el.firstChild.textContent += " · indisponível"));
+      }
+    }
+    let lastCat = 0, lastGenre = "",
+      search = "";
+    async function explore() {
+      let n = view(
+        '<h2>Explorar</h2><div class="row"><select aria-label="Catálogo" id="cat"></select><select aria-label="Filtro do catálogo" id="genre" hidden></select><input class="grow" id="search" placeholder="Buscar filmes e séries" value="' +
+          esc(search) +
+          '"><button class="primary" id="find">Buscar</button></div><p id="info">Buscando catálogos…</p><div class="grid" id="results"></div><button hidden id="more">Mostrar mais</button>',
+      );
+      let ms = await manifests();
+      if (n != screenId) return;
+      let list = ms.flatMap((m) =>
+        (m.catalogs || [])
+          .filter((c) => ["movie", "series"].includes(c.type) && c.id !== "tmdb.search")
+          .map((c) => ({ ...c, m })),
+      );
+      if (!list.length) {
+        $("#info").textContent =
+          "Sem catálogo disponível. Verifique a rede e os complementos HTTPS com CORS.";
+        return;
+      }
+      $("#cat").innerHTML = opt(
+        list.map((c, i) => [
+          i,
+          (c.type == "movie" ? "Filmes" : "Séries") +
+            " · " +
+            ({"tmdb.top":"Populares","tmdb.latest":"Lançamentos","tmdb.year":"Ano","tmdb.trending":"Tendências","tmdb.language":"Idioma"}[c.id] || c.name || c.id) +
+            " / " +
+            (c.m.id === "tmdb-addon" ? "TMDB" : c.m.name),
+        ]),
+      );
+      $("#cat").selectedIndex = Math.min(lastCat, list.length - 1);
+      let request = 0, items = [], offset = 0;
+      function filters() {
+        const c = list[$("#cat").selectedIndex];
+        const options = c.extra?.find(e => e.name === "genre")?.options || [];
+        const label = {"tmdb.year":"Ano","tmdb.trending":"Período","tmdb.language":"Idioma"}[c.id] || "Gênero";
+        $("#genre").hidden = !options.length;
+        $("#genre").innerHTML = opt([["",label], ...options.map(v => [v, ({Day:"Hoje",Week:"Esta semana",Portuguese:"Português"})[v] || v])]);
+        if (options.includes(lastGenre)) $("#genre").value = lastGenre;
+      }
+      async function load(more = false) {
+        let count = ++request;
+        lastCat = $("#cat").selectedIndex;
+        let c = list[lastCat];
+        search = $("#search").value.trim();
+        lastGenre = $("#genre").value;
+        $("#genre").disabled = !!search;
+        if (!more) { items = []; offset = 0; $("#results").replaceChildren(); }
+        $("#more").hidden = true;
+        const tmdbSearch = search && c.m.catalogs.some(k => k.id === "tmdb.search" && k.type === c.type);
+        const extra = [];
+        if (search) extra.push("search=" + enc(search));
+        else if (lastGenre) extra.push("genre=" + enc(lastGenre));
+        if (more) extra.push("skip=" + offset);
+        $("#info").textContent = "Carregando…";
+        try {
+          let o = await remote(
+            c.m.base +
+              "/catalog/" +
+              c.type +
+              "/" +
+              enc(tmdbSearch ? "tmdb.search" : c.id) +
+              (extra.length ? "/" + extra.join("&") : "") +
+              ".json",
+          );
+          if (n != screenId || count != request) return;
+          const page = catalogItems(o, c.m.base, c.type);
+          offset += page.length;
+          const fresh = page.filter(x => !items.some(y => y.id === x.id));
+          items.push(...fresh);
+          $("#more").hidden = !!search || !fresh.length || !c.extra?.some(e => e.name === "skip");
+          $("#info").textContent =
+            items.length + " títulos" + (tmdbSearch ? " · Busca no TMDB" : "") +
+            " · A disponibilidade do vídeo depende da fonte.";
+          cards("#results", items);
+        } catch {
+          if (n == screenId && count === request) {
+            $("#more").hidden = !more;
+            $("#info").textContent =
+              "Catálogo indisponível ou busca incompatível. Tente outro catálogo.";
+          }
+        }
+      }
+      $("#find").onclick = () => load();
+      $("#more").onclick = () => load(true);
+      $("#genre").onchange = () => load();
+      $("#search").oninput = () => {
+        $("#more").hidden = true;
+        if (!$("#search").value) load();
+      };
+      $("#search").onkeydown = (e) => {
+        if (e.key == "Enter") load();
+      };
+      $("#cat").onchange = () => { lastGenre = ""; filters(); load(); };
+      filters();
+      load();
+    }
+    // Keep the text title or gradient on screen until a valid image has loaded.
+    function filmArt(container, alt, candidates) {
+      const urls = [...new Set(candidates.map(web).filter(Boolean))];
+      const key = JSON.stringify(urls);
+      if (!urls.length || container.dataset.art === key) return;
+      container.dataset.art = key;
+      const img = new Image();
+      img.alt = alt;
+      img.decoding = "async";
+      img.onload = () => {
+        if (container.dataset.art === key) container.replaceChildren(img);
+      };
+      img.onerror = () => {
+        if (urls.length && container.isConnected && container.dataset.art === key)
+          img.src = urls.shift();
+      };
+      img.src = urls.shift();
+    }
+    function duration(value) {
+      const text = String(value || "").trim();
+      const match = text.match(/^(?:(\d+)\s*h\s*)?(\d+)\s*(?:min|m)?$/i);
+      if (!match) return text === "N/A" ? "" : text;
+      const total = Number(match[1] || 0) * 60 + Number(match[2]);
+      return [total >= 60 ? Math.floor(total / 60) + "h" : "",
+        total % 60 ? total % 60 + "min" : ""].filter(Boolean).join(" ");
+    }
+    function filmInfo(x, meta) {
+      const genre = meta.genres || meta.genre || x.genres || [];
+      const year = String(meta.year || meta.releaseInfo || meta.released || x.releaseInfo || "").match(/\d{4}/)?.[0];
+      const facts = $(".facts");
+      facts.replaceChildren();
+      for (const value of [x.type === "series" ? "SÉRIE" : "FILME", year,
+          duration(meta.runtime || x.runtime), Array.isArray(genre) ? genre.join(", ") : genre]) {
+        if (!value) continue;
+        const item = document.createElement("span");
+        item.textContent = value;
+        facts.append(item);
+      }
+      facts.firstChild.className = "eyebrow";
+      $("#imdbScore").textContent = imdbText(meta.imdbRating ?? x.imdbRating);
+      $("#desc").textContent = meta.description || x.description || "";
+      filmArt($(".film h1"), x.name, [meta.logo, x.logo]);
+      filmArt($(".backdrop"), "", [meta.background, x.background, meta.poster, x.poster]);
+    }
+    function imdbText(raw) {
+      const value = String(raw ?? "").trim().replace(",", ".");
+      return /^\d{1,2}(\.\d+)?$/.test(value) && Number(value) > 0 && Number(value) <= 10
+        ? Number(value).toFixed(1).replace(".", ",") : "—";
+    }
+    const ratingCache = new Map();
+    async function fetchRatings(ids) {
+      // P345 identifies an IMDb title. P447 identifies the reviewer and P459
+      // distinguishes the Tomatometer from the audience and average scores.
+      const query = `SELECT ?id ?score ?site ?date WHERE {
+        VALUES ?id { ${ids.map(id => JSON.stringify(id)).join(" ")} }
+        ?film wdt:P345 ?id; p:P444 ?review.
+        ?review ps:P444 ?score; pq:P447 ?site.
+        FILTER(?site IN(wd:Q150248,wd:Q37312) ||
+          (?site=wd:Q105584 && EXISTS { ?review pq:P459 wd:Q108403393 }))
+        FILTER NOT EXISTS { ?review wikibase:rank wikibase:DeprecatedRank }
+        OPTIONAL { ?review pq:P585 ?date }
+      } ORDER BY DESC(?date)`;
+      const results = new Map(ids.map(id => [id, {}]));
+      const data = await remote("https://query.wikidata.org/sparql?format=json&query=" + enc(query));
+      for (const row of data.results.bindings) {
+        const result = results.get(row.id?.value);
+        if (!result) continue;
+        const value = row.score?.value || "";
+        const date = row.date?.value?.slice(0,10).split("-").reverse().join("/");
+        const site = row.site?.value?.split("/").pop();
+        if (site === "Q150248" && /^(100|\d{1,2})\/100$/.test(value))
+          result.mc ??= {text:value.split("/")[0] + "%", date};
+        if (site === "Q105584" && /^(100|\d{1,2})\s*%$/.test(value))
+          result.rt ??= {text:value.replace(/\s/g, ""), date};
+        if (site === "Q37312" && value.endsWith("/10"))
+          result.imdb ??= {text:imdbText(value.slice(0,-3)), date};
+      }
+      return results;
+    }
+    function showRatings(cards) {
+      const pending = new Set();
+      function draw(card, scores, loading) {
+        const {imdb, mc, rt, rating} = card;
+        for (const [node, label, score] of [[imdb,"IMDb",scores.imdb],
+            [mc,"Metacritic",scores.mc], [rt,"Rotten Tomatoes · Tomatometer",scores.rt]]) {
+          if (!node) continue;
+          const text = score?.text || (node === imdb ? imdbText(rating) : loading ? "…" : "—");
+          node.textContent = text + (node === imdb && mc && text !== "—" ? "/10" : "");
+          const value = node === mc ? text.replace("%","/100") : text;
+          node.parentElement.title = label + " · " + (value === "—" ? "Indisponível" : value) +
+            (score?.date ? " · " + score.date : "");
+          node.parentElement.setAttribute("aria-label", node.parentElement.title);
+        }
+      }
+      for (const card of cards) {
+        const cached = ratingCache.get(card.id);
+        const valid = /^tt\d{5,12}$/.test(card.id);
+        if (valid && (!cached || Date.now() - cached.time > 3600000)) pending.add(card.id);
+        draw(card, cached?.scores || {}, pending.has(card.id));
+      }
+      // Bound query size even when an addon returns a long page of titles.
+      const ids = [...pending];
+      for (let i = 0; i < ids.length; i += 25) {
+        const batch = ids.slice(i, i + 25);
+        fetchRatings(batch).catch(() => null).then(results => {
+          if (results) for (const [id,scores] of results)
+            ratingCache.set(id, {scores, time:Date.now()});
+          for (const card of cards) {
+            if (card.imdb.isConnected && batch.includes(card.id))
+              draw(card, results?.get(card.id) || {}, false);
+          }
+        });
+      }
+    }
+    async function detail(x, restore = null, card = null) {
+      const previousY = scrollY, rail = card?.closest(".rail"), left = rail?.scrollLeft;
+      let n = view(
+        `<div class="backdrop" aria-hidden="true"></div>
+        <button id="back">← Voltar</button>
+        <section class="film">
+          <h1>${esc(x.name)}</h1>
+          <div class="facts"></div>
+          <div class="ratings">
+            <span><span class="imdb">IMDb</span><b id="imdbScore"></b><small>/10</small></span>
+            <span class="tomatoes" title="Tomatometer · Aprovação da crítica">
+              ${tomatoIcon}
+              Rotten Tomatoes <b id="rtScore">…</b>
+            </span>
+          </div>
+          <p id="desc"></p>
+          <div class="row"><button id="fav"></button><button id="match">Abrir arquivo local</button></div>
+        </section>
+        <div id="episodes" class="row"></div>
+        <div class="row source-head">
+          <h2>Fontes de vídeo</h2>
+          <div class="row" id="searchSources" hidden>
+            <input class="grow" id="filterSource" aria-label="Filtrar fontes" placeholder="Filtrar por qualidade, áudio, idioma ou complemento">
+            <span id="count"></span>
+          </div>
+        </div>
+        <div id="sources">Consultando complementos…</div>`,
+      );
+      filmInfo(x, x);
+      $("#back").onclick = () => {
+        go();
+        if (rail) {
+          $("#" + rail.id).scrollLeft = left;
+          scrollTo(0, previousY);
+        }
+        if (card && document.body.classList.contains("pad")) {
+          const container = document.getElementById(card.parentElement?.id);
+          const restoreCard = () => {
+            const target = [...container.querySelectorAll(".card")].find(b => b.dataset.media === card.dataset.media);
+            if (target && document.activeElement === initial && container.isConnected) aim(target);
+            return !!target;
+          };
+          const initial = document.activeElement;
+          if (container && !restoreCard()) {
+            const observer = new MutationObserver(() => { if (restoreCard()) observer.disconnect(); });
+            observer.observe(container, {childList:true});
+            const dispose = cleanup;
+            cleanup = () => { observer.disconnect(); dispose(); };
+          }
+        }
+      };
+      $("#match").disabled = true;
+      fav(x);
+      const providers = manifests();
+      async function metadata(base) {
+        try {
+          const z = await remote(
+            base + "/meta/" + x.type + "/" +
+              enc(base === cinemeta && x.imdb_id ? x.imdb_id : x.id) + ".json",
+          );
+          return z.meta;
+        } catch {}
+      }
+      // The built-in catalogs can supply artwork while stream addons are still loading.
+      const primary = [tmdb, cinemeta].includes(x.base) && db.addons.includes(manifest(x.base)) ? x.base : null;
+      let meta = primary && await metadata(primary);
+      if (!meta) {
+        const candidates = (await providers).filter(m => m.base !== primary && supports(m, "meta"));
+        candidates.sort((a,b) => Number(b.base === x.base) - Number(a.base === x.base));
+        for (const m of candidates) {
+          if (n !== screenId) return;
+          meta = await metadata(m.base);
+          if (meta) break;
+        }
+      }
+      if (n != screenId) return;
+      meta ||= x;
+      filmInfo(x, meta);
+      const imdb = meta.imdb_id || x.imdb_id || (/^tt\d+$/.test(x.id) ? x.id : "");
+      showRatings([{id:imdb, rating:meta.imdbRating ?? x.imdbRating, imdb:$("#imdbScore"), rt:$("#rtScore")}]);
+      const ms = await providers;
+      if (n !== screenId) return;
+      let seq = 0;
+      async function sources(id, name, own = []) {
+        $("#match").disabled = false;
+        const origin = {
+          title: { id:x.id, type:x.type, name:x.name, poster:x.poster, base:x.base,
+            background:x.background || meta.background, logo:meta.logo || x.logo, imdb_id:imdb },
+          episode:id
+        };
+        $("#match").onclick = () => openLocal(origin, name);
+        let i = ++seq,
+          el = $("#sources");
+        el.textContent = "Buscando…";
+        $("#searchSources").hidden = true;
+        let groups = await Promise.all(
+          ms
+            .filter((m) => supports(m, "stream"))
+            .map(async (m) => {
+              try {
+                return (
+                  (
+                    await remote(
+                      m.base +
+                        "/stream/" +
+                        x.type +
+                        "/" +
+                        enc(id).replaceAll("%3A", ":") +
+                        ".json",
+                    )
+                  ).streams || []
+                ).map((s) => ({
+                  ...s,
+                  provider: m.name || new URL(m.base).hostname,
+                }));
+              } catch {
+                return [];
+              }
+            }),
+        );
+        if (i != seq || n != screenId) return;
+        el.replaceChildren();
+        // Only rank the provider's claims. Never force a codec or change the selected URL.
+        function format(s) {
+          const text = [s.name,s.title,s.description,s.behaviorHints?.filename,
+            s.streamData?.filename,s.streamData?.visualTags].flat().join(" ").normalize("NFKC");
+          const dv = /(?:^|[^a-z0-9])(?:dolby[ ._-]*vision|do[ ._-]?vi|dv(?:he|h1|a1|av)?)(?=$|[^a-z0-9]|hdr|2160p|[578]\b)/i.test(text);
+          const hdr = /(?:^|[^a-z0-9]|dv|dovi)hdr(?:10(?:\+|plus)?)?(?=$|[^a-z0-9])/i.test(text);
+          const quality = /(?:2160p?|4k|uhd)\b/i.test(text) ? 2 : /1080p?\b/i.test(text) ? 1 : 0;
+          const score = !web(s.url) ? -1 : (dv ? (hdr ? 20 : 30) : hdr ? 10 : 0) + quality;
+          return {dv,hdr,score};
+        }
+        const ranked = [...(own || []), ...groups.flat()].map(s=>({s,...format(s)}))
+          .sort((a,b)=>b.score-a.score);
+        for (const {s,dv,hdr} of ranked) {
+          const url = web(s.url),
+            ext = web(s.externalUrl);
+          if (!url && !ext) continue;
+          const host = new URL(url || ext).hostname,
+            hints = s.behaviorHints || {};
+          const title = String(s.name || s.provider || host).trim();
+          const lines = [s.title, s.description]
+            .filter((v) => typeof v === "string")
+            .flatMap((t) => t.split(/\r?\n/))
+            .map((l) => l.trim())
+            .filter((l) => l && l !== title);
+          if (!lines.length && hints.filename)
+            lines.push(String(hints.filename));
+          if (
+            Number(hints.videoSize) > 0 &&
+            !lines.some((l) => /\b[GMK]i?B\b/i.test(l))
+          )
+            lines.push((hints.videoSize / 1073741824).toFixed(2) + " GiB");
+          const description = [...new Set(lines)].join("\n");
+          const by = [
+            s.provider !== title ? s.provider : "",
+            url ? (dv ? (hdr ? "Dolby Vision + HDR anunciados · Reproduzir" : "Dolby Vision anunciado · Reproduzir") : hdr ? "HDR anunciado · Reproduzir" : "Reproduzir") : "Abrir site externo",
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          const card = document.createElement(url ? "button" : "a");
+          card.className = "source";
+          card.innerHTML =
+            '<span class="body"><strong>' +
+            esc(title) +
+            "</strong><small>" +
+            esc(description || "Sem descrição adicional") +
+            '</small><span class="by">' +
+            esc(by) +
+            '</span></span><span class="arrow" aria-hidden="true">' +
+            (url ? "▶" : "↗") +
+            "</span>";
+          if (url)
+            card.onclick = () =>
+              player({
+                name,
+                id,
+                url,
+                poster: x.poster,
+                dv, hdr,
+                origin: {...origin, filter: $("#filterSource").value},
+                source: [title, description].join("\n").slice(0, 3000),
+              });
+          else {
+            card.href = ext;
+            card.target = "_blank";
+            card.rel = "noreferrer";
+          }
+          el.append(card);
+        }
+        if (el.children.length) {
+          $("#searchSources").hidden = false;
+          const filter = $("#filterSource");
+          function apply() {
+            const terms = filter.value.toLowerCase().trim().split(/\s+/);
+            let count = 0;
+            for (let node of el.children) {
+              const content = node.textContent.toLowerCase();
+              node.hidden = !terms.every((t) => content.includes(t));
+              if (!node.hidden) count++;
+            }
+            $("#count").textContent =
+              count + " de " + el.children.length + " fontes";
+          }
+          if (restore) filter.value = restore.filter || "";
+          filter.oninput = apply;
+          apply();
+          if (restore && !el.querySelector(".source:not([hidden])")) {
+            filter.value = "";
+            apply();
+          }
+        }
+        if (!el.children.length)
+          el.textContent =
+            "Nenhum link HTTPS disponível. Adicione um complemento de streams ou abra o arquivo local.";
+        if (restore) {
+          restore = null;
+          $("#searchSources").hidden ? el.scrollIntoView() : $("#searchSources").scrollIntoView({block:"center"});
+        }
+      }
+      if (x.type == "movie") return sources(/^tmdb:/.test(x.id) && /^tt\d+$/.test(imdb) ? imdb : x.id, x.name, meta.streams);
+      let vs = meta.videos || [];
+      if (!vs.length) {
+        $("#sources").textContent = "Nenhum episódio disponível.";
+        return;
+      }
+      let seasons = [...new Set(vs.map((v) => v.season ?? 1))].sort(
+        (a, b) => a - b,
+      );
+      $("#episodes").innerHTML =
+        '<select id="season">' +
+        opt(seasons.map((s) => [s, Number(s) === 0 ? "Especiais" : "Temporada " + s])) +
+        '</select><select id="ep" class="grow"></select>';
+      let selected = restore ? vs.findIndex(v=>v.id === restore.episode) : -1;
+      if (selected >= 0) $("#season").value = vs[selected].season ?? 1;
+      else if (seasons.includes(1)) $("#season").value = 1;
+      function episode() {
+        let v = vs[$("#ep").value];
+        sources(
+          /^tmdb:/.test(v.id) && /^tt\d+$/.test(imdb) ? imdb + ":" + (v.season ?? 1) + ":" + v.episode : v.id,
+          x.name + " · T" + $("#season").value + " E" + v.episode,
+          v.streams,
+        );
+      }
+      function season() {
+        $("#ep").innerHTML = opt(
+          vs
+            .map((v, i) => [i, v])
+            .filter(([i, v]) => (v.season ?? 1) == $("#season").value)
+            .map(([i, v]) => [
+              i,
+              v.episode + " · " + (v.title || v.name || "Episódio"),
+            ]),
+        );
+        if (selected >= 0) {
+          $("#ep").value = selected;
+          selected = -1;
+        }
+        episode();
+      }
+      $("#season").onchange = season;
+      $("#ep").onchange = episode;
+      season();
+    }
+    function clock(t) {
+      return new Date(Math.max(0, t || 0) * 1000).toISOString().slice(11, 19);
+    }
+    function getOrigin(x) {
+      if (x.origin) return x.origin;
+      // Older history entries only kept the stream id.
+      if (x.local || !x.url || !x.id || x.id === x.url) return null;
+      const series = /^(tt[0-9]+):[0-9]+:[0-9]+$/.exec(x.id);
+      if (!series && !/^tt[0-9]+$/.test(x.id)) return null;
+      return {title:{id:series ? series[1] : x.id, type:series ? "series" : "movie",
+        name:x.name.replace(/ · T[0-9]+ E[0-9]+$/, ""), poster:x.poster},episode:x.id};
+    }
+    let playing = null, serial = 0;
+    const fullscreen = $("#fullscreen");
+    fullscreen.onclick = () => window.chrome?.webview?.postMessage({action:"fullscreen"});
+    window.addEventListener("keydown", (e) => {
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+      const editing = e.target.isContentEditable || e.target.matches("input, textarea, select");
+      const exit = e.key === "Escape" && fullscreen.getAttribute("aria-pressed") === "true";
+      if (!exit && e.key !== "F11" && (editing || e.key.toLowerCase() !== "f")) return;
+      e.preventDefault();
+      if (!e.repeat) window.chrome?.webview?.postMessage({action: exit ? "exitFullscreen" : "fullscreen"});
+    });
+    window.chrome?.webview?.addEventListener("message", ({data}) => {
+      if (data.pad) return padNavigate(data.pad);
+      if (typeof data.fullscreen === "boolean") {
+        const full = data.fullscreen;
+        fullscreen.setAttribute("aria-pressed", String(full));
+        fullscreen.setAttribute("aria-label", full ? "Sair da tela cheia" : "Tela cheia");
+        fullscreen.title = full ? "Sair da tela cheia (Esc)" : "Tela cheia (F11)";
+        fullscreen.querySelector("path").setAttribute("d", full
+          ? "M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5"
+          : "M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5");
+        return;
+      }
+      if (!playing || data.token !== playing.token) return;
+      const {x} = playing;
+      if (typeof data.favorite === "boolean") {
+        db.favs = db.favs.filter(y=>y.id!==x.id);
+        if (data.favorite) db.favs.unshift(x);
+        save();
+        return;
+      }
+      if (data.opened) {
+        if (!playing.started) {
+          db.history = [x,...db.history.filter(y=>y.id!==x.id)].slice(0,40);
+          playing.started = true;
+        }
+        if (data.pos > 0) db.pos[x.id] = data.pos;
+        else delete db.pos[x.id];
+        save();
+      }
+      if (data.done) {
+        const {list, scroll, focus} = playing;
+        playing = null;
+        if (list && list === $("#sources")) {
+          focus?.focus({preventScroll:true});
+          scrollTo(0,scroll);
+          if ($("#fav") && x.origin) fav(x.origin.title);
+        } else if (getOrigin(x)) {
+          detail(getOrigin(x).title, getOrigin(x));
+        } else if (tab===0 && $("#recent")) home();
+        else if (tab===2 && $("#lib")) library();
+        if (data.error) notice("Não foi possível abrir esta fonte. " + data.error);
+      }
+    });
+    function player(x) {
+      if (!window.chrome?.webview) return notice("Abra o Prisma.exe para usar o player integrado.");
+      if (playing) return;
+      if (!x.local && !web(x.url)) return notice("Use um link HTTPS direto.");
+      const token = ++serial;
+      playing = { x, token, list:$("#sources"), scroll:scrollY, focus:document.activeElement };
+      window.chrome.webview.postMessage({
+        action:"play",token,name:x.name,automatic:!!db.automatic,dv:!!x.dv,hdr:!!x.hdr,favorite:db.favs.some(y=>y.id===x.id),
+        url:x.local ? "" : web(x.url), id:x.local ? x.id : "",
+        openSubtitles:db.addons.includes(opensubs), videoId:getOrigin(x)?.episode || "",
+        start:Math.max(0,Math.floor(db.pos[x.id] || 0))
+      });
+    }
+    async function openLocal(origin, name) {
+      const x = JSON.parse(await api("open"));
+      if (x) player({...x, name:name || x.name, local:true, origin});
+    }
+    async function init() {
+      sys = JSON.parse(await api("state"));
+      db = {
+        addons: [manifest(cinemeta)],
+        history: [],
+        pos: {},
+        favs: [],
+        ...sys.data,
+      };
+      if (!db.defaultsV6) {
+        db.addons = [...new Set([manifest(tmdb), ...db.addons, opensubs])];
+        db.defaultsV6 = true;
+        save();
+      }
+      $("#open").onclick = () => openLocal();
+      home();
+    }
+    init();
+  </script>
+</html>
+

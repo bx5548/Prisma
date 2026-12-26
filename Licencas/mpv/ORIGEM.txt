@@ -1,0 +1,14 @@
+Prisma 0.9.1 — componente de áudio para uso local
+
+A biblioteca libmpv-2.dll é uma cópia inalterada da instalação local do Stremio para Windows x64, assinada por Smart Code OOD. Não requer o executável do Stremio.
+SHA-256 A1AD5FC81F34DBDFAD7D95CAA3BE42753E5B9CD283560D75136B7B5EBB5DA0BE
+mpv v0.41.0-524-g5921fe50b
+FFmpeg N-124056-gc92304f8c
+
+Projetos de origem
+https://github.com/mpv-player/mpv/tree/5921fe50b
+https://github.com/FFmpeg/FFmpeg/tree/c92304f8c
+https://github.com/Stremio/stremio-shell-ng
+
+O diretório mpv inclui os textos de licença do projeto. O cabeçalho da API está em fonte/engine/mpv/client.h e inclui seu aviso de direitos autorais. Consulte também Licencas/FFmpeg.
+O pacote local não contém o código-fonte completo de todos os componentes da compilação de terceiros. Verifique as licenças e obtenha os fontes correspondentes antes de redistribuir o pacote.

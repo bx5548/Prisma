@@ -1,0 +1,1414 @@
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#define _WIN32_WINNT 0x0A00
+#include <windows.h>
+#include <d3d11.h>
+#include <d3d10.h>
+#include <dcomp.h>
+#include <mfapi.h>
+#include <mferror.h>
+#include <mfidl.h>
+#include <mfmediaengine.h>
+#include <wmcodecdsp.h>
+#include <mmdeviceapi.h>
+#include <audiosessiontypes.h>
+#include <memory>
+#include <functiondiscoverykeys_devpkey.h>
+#include <wrl/client.h>
+#include <atomic>
+#include <cmath>
+#include <algorithm>
+#include <string>
+#include <vector>
+#include "Vision.h"
+#include "PlaybackBuffer.h"
+using Microsoft::WRL::ComPtr;
+using std::wstring;
+#define CHECK(op)                                                                                        \
+    do {                                                                                                 \
+        HRESULT _hr = (op);                                                                              \
+        if (FAILED(_hr))                                                                                 \
+            return _hr;                                                                                  \
+    } while (false)
+#include "Audio.h"
+#include "Spatial.h"
+#include "AudioTrust.h"
+#include "MpvAudio.h"
+#define API extern "C" __declspec(dllexport)
+namespace {
+constexpr GUID renderer = {0x8437d4b9, 0xd448, 0x4fcd, {0x9b, 0x6b, 0x83, 0x9b, 0xf9, 0x6c, 0x77, 0x98}};
+constexpr GUID forwardNAL = {
+    0xed336efd, 0x244f, 0x428d, {0x91, 0x53, 0x28, 0xf3, 0x99, 0x45, 0x88, 0x90}};
+constexpr GUID decodeOrder = {
+    0xf13bbe3c, 0x36d4, 0x410a, {0xb9, 0x85, 0x7a, 0x95, 0x1a, 0x1e, 0x62, 0x94}};
+template <typename Interface> struct Object : Interface {
+    std::atomic<ULONG> refs{1};
+    virtual ~Object() = default;
+    STDMETHODIMP QueryInterface(REFIID iid, void **out) override {
+        if (!out)
+            return E_POINTER;
+        *out = nullptr;
+        if (iid != IID_IUnknown && iid != __uuidof(Interface))
+            return E_NOINTERFACE;
+        *out = static_cast<Interface *>(this);
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG left = --refs;
+        if (!left)
+            delete this;
+        return left;
+    }
+};
+#include "VideoOnlySource.h"
+struct Events final : Object<IMFMediaEngineNotify> {
+    std::atomic<bool> loaded{false}, ended{false}, waiting{false}, dirty{true};
+    std::atomic<HRESULT> error{S_OK};
+    STDMETHODIMP EventNotify(DWORD event, DWORD_PTR a, DWORD b) override {
+        switch (event) {
+        case MF_MEDIA_ENGINE_EVENT_NOTIFYSTABLESTATE:
+            if (a)
+                SetEvent((HANDLE)a);
+            break;
+        case MF_MEDIA_ENGINE_EVENT_ERROR:
+            error = FAILED(HRESULT(b)) ? HRESULT(b) : E_FAIL;
+            break;
+        case MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA:
+            loaded = true;
+            break;
+        case MF_MEDIA_ENGINE_EVENT_FORMATCHANGE:
+        case MF_MEDIA_ENGINE_EVENT_TRACKSCHANGE:
+            dirty = true;
+            break;
+        case MF_MEDIA_ENGINE_EVENT_ENDED:
+            ended = true;
+            break;
+        case MF_MEDIA_ENGINE_EVENT_WAITING:
+        case MF_MEDIA_ENGINE_EVENT_BUFFERINGSTARTED:
+            waiting = true;
+            break;
+        case MF_MEDIA_ENGINE_EVENT_PLAYING:
+        case MF_MEDIA_ENGINE_EVENT_BUFFERINGENDED:
+            waiting = false;
+            break;
+        }
+        return S_OK;
+    }
+};
+
+// Return a real Media Foundation source through the engine extension.
+// All reads and descriptor setup happen on the playback MTA before SetSource.
+struct Extension final : Object<IMFMediaEngineExtension> {
+    ComPtr<IMFMediaSource> src;
+    STDMETHODIMP CanPlayType(BOOL, BSTR, MF_MEDIA_ENGINE_CANPLAY *a) override {
+        if (!a)
+            return E_POINTER;
+        *a = MF_MEDIA_ENGINE_CANPLAY_NOT_SUPPORTED;
+        return S_OK;
+    }
+    STDMETHODIMP BeginCreateObject(BSTR, IMFByteStream *, MF_OBJECT_TYPE type, IUnknown **cookie,
+                                   IMFAsyncCallback *cb, IUnknown *state) override {
+        if (cookie)
+            *cookie = nullptr;
+        if (!cb || type != MF_OBJECT_MEDIASOURCE || !src)
+            return MF_E_UNSUPPORTED_SCHEME;
+        ComPtr<IMFAsyncResult> r;
+        CHECK(MFCreateAsyncResult(src.Get(), cb, state, &r));
+        CHECK(r->SetStatus(S_OK));
+        return cb->Invoke(r.Get());
+    }
+    STDMETHODIMP EndCreateObject(IMFAsyncResult *r, IUnknown **out) override {
+        if (!r || !out)
+            return E_POINTER;
+        *out = nullptr;
+        CHECK(r->GetStatus());
+        return r->GetObject(out);
+    }
+    STDMETHODIMP CancelObjectCreation(IUnknown *) override { return E_NOTIMPL; }
+};
+
+bool readAt(IMFByteStream *stream, UINT64 position, BYTE *dest, ULONG count) {
+    QWORD cursor = 0;
+    if ((FAILED(stream->GetCurrentPosition(&cursor)) || cursor != position) &&
+        FAILED(stream->SetCurrentPosition(position)))
+        return false;
+    ULONG got = 0;
+    while (got < count) {
+        ULONG n = 0;
+        if (FAILED(stream->Read(dest + got, count - got, &n)) || !n)
+            return false;
+        got += n;
+    }
+    return true;
+}
+// Skip mdat by offset, never read it in full. Restrict non-local random reads.
+vision::Config probe(IMFByteStream *stream, bool &sample) {
+    BYTE header[16] = {};
+    if (!readAt(stream, 0, header, 16))
+        return {};
+    QWORD length = 0;
+    bool known = SUCCEEDED(stream->GetLength(&length)) && length != 0 && length != ~QWORD(0);
+    if (vision::be(header) == 0x1a45dfa3) {
+        std::vector<BYTE> data(known ? std::min<QWORD>(length, 262144) : 262144);
+        if (!readAt(stream, 0, data.data(), (ULONG)data.size()))
+            return {};
+        auto config = vision::inspect(data.data(), data.size(), true);
+        if (config.eligible())
+            sample = vision::rpuSample(data.data(), data.size());
+        return config;
+    }
+    if (memcmp(header + 4, "ftyp", 4) && memcmp(header + 4, "moov", 4))
+        return {};
+    UINT64 off = 0, mediaPos = 0, mediaBytes = 0;
+    vision::Config result;
+    for (int i = 0; i < 12; i++) {
+        if (i && !readAt(stream, off, header, 16))
+            break;
+        UINT64 bytes = vision::be(header);
+        unsigned prefix = 8;
+        if (bytes == 1) {
+            prefix = 16;
+            bytes = (UINT64(vision::be(header + 8)) << 32) | vision::be(header + 12);
+        }
+        if (bytes < prefix || off > UINT64_MAX - bytes || (known && off + bytes > length))
+            break;
+        if (!memcmp(header + 4, "moov", 4)) {
+            std::vector<BYTE> data((size_t)std::min<UINT64>(bytes - prefix, 1024 * 1024));
+            if (!readAt(stream, off + prefix, data.data(), (ULONG)data.size()))
+                return {};
+            result = vision::inspect(data.data(), data.size(), false);
+            if (!result.eligible())
+                return result;
+        } else if (!memcmp(header + 4, "mdat", 4) && !mediaPos) {
+            mediaPos = off + prefix;
+            mediaBytes = bytes - prefix;
+        }
+        if (mediaBytes && result.eligible()) {
+            // Reuse the initial part of mdat. Avoid an extra long HTTP seek
+            // to inspect samples in files with the movie index at the end.
+            if (mediaPos < 2 * 1024 * 1024) {
+                std::vector<BYTE> data((size_t)std::min<UINT64>(mediaBytes, 262144));
+                if (readAt(stream, mediaPos, data.data(), (ULONG)data.size()))
+                    sample = vision::rpuSample(data.data(), data.size());
+            }
+            return result;
+        }
+        if ((!known && bytes > 1048576) || off + bytes > UINT64_C(1099511627776))
+            break;
+        off += bytes;
+    }
+    return result;
+}
+
+void probeAudio(IMFByteStream *stream, std::vector<mkv::Track> &audio) {
+    QWORD length = 0;
+    BYTE signature[4];
+    if (FAILED(stream->GetLength(&length)) || !length || length == ~QWORD(0) ||
+        !readAt(stream, 0, signature, 4) || memcmp(signature, "\x1a\x45\xdf\xa3", 4))
+        return;
+    sound::Cache cache;
+    cache.stream = stream;
+    cache.length = length;
+    mkv::File file(
+        [&](auto a, auto p, auto n) { return a <= 4194304 && n <= 4194304 - a && cache.read(a, p, n); },
+        length);
+    if (!file.open())
+        return;
+    audio = file.audio;
+    // Matroska normally uses A_DTS for both core and HD. Probe actual
+    // access units, never infer object audio from the release title.
+    unsigned budget = 16;
+    for (auto &track : audio) {
+        if (!budget || track.codec == sound::Codec::other || track.codec == sound::Codec::ac3)
+            continue;
+        --budget;
+        mkv::Reader r(file, track.number, 0);
+        sound::Packer probe(track.codec == sound::Codec::dts ? sound::Codec::hd : track.codec);
+        for (int i = 0; i < 3 && r.packet(probe) > 0; ++i) {
+            track.features = probe.features;
+            if (track.features.hd)
+                track.codec = sound::Codec::hd;
+            if (track.features.atmos || track.features.x)
+                break;
+        }
+    }
+}
+
+struct Track {
+    DWORD index = 0;
+    int kind = 0;
+    bool selected = false;
+    wstring name;
+    sound::Source source;
+    bool primary=false;
+    wstring language;
+    int aid = 0;
+};
+
+struct Player {
+    ComPtr<IPropertyStore> networkConfig;
+    bool remote = false;
+    ULONGLONG audioResumeAt = 0;
+    bool bufferingAudio = false;
+    sound::AudioTrust audioTrust;
+    wstring pcmEndpoint;
+    HWND hwnd = nullptr;
+    bool com = false, mf = false, attached = false, started = false;
+    int signaled = 0;
+    bool sample = false;
+    vision::Config cfg;
+    int videoCount = 0;
+    std::vector<mkv::Track> mkvAudio;
+    wstring urlPath, mode = L"Sem áudio", detail;
+    Track requested;
+    bool explicitTrack = false;
+    DWORD initialAudio = MAXDWORD;
+    bool haveAudio = false, forcePCM = false, verifyingPCM = false;
+    DWORD lastPCM = MAXDWORD;
+    std::vector<DWORD> badPCM;
+    double verifyPosition = 0;
+    double gain = 1, speed = 1;
+    int manual = 0, actual = 0;
+    ULONGLONG lastDevices = 0;
+    std::unique_ptr<sound::MpvAudio> mpv;
+    bool useSpatial = false;
+    bool separateAudio = false;
+    std::vector<DWORD> audioIndices;
+    std::vector<int> rejectedTracks;
+    bool stereoRetry = false;
+    std::unique_ptr<sound::DecodedOutput> decoded;
+    bool preferHDMI = false, sharedOnly = false, multichannelPCM = false;
+    wstring savedEndpoint, pcmReason;
+    int restoreTrack = -1;
+    DWORD width = 0, height = 0;
+    LONG lastW = 0, lastH = 0;
+    double start = 0;
+    HANDLE handle = nullptr;
+    ULONGLONG begin = 0;
+    ComPtr<ID3D11Device> gpu;
+    ComPtr<IMFDXGIDeviceManager> manager;
+    ComPtr<IDCompositionDevice> dc;
+    ComPtr<IDCompositionTarget> target;
+    ComPtr<IDCompositionVisual> visual;
+    ComPtr<IUnknown> content;
+    ComPtr<IMFMediaEngineEx> engine;
+    ComPtr<IMFTransform> pcmEffect;
+    ComPtr<Events> events;
+    ComPtr<Extension> ext;
+    ComPtr<IMFByteStream> stream;
+    std::vector<Track> tracks;
+    unsigned audioCount = 0;
+    std::vector<sound::Endpoint> devices;
+    ~Player() {
+        decoded.reset();
+        networkConfig.Reset();
+        mpv.reset();
+        if (engine) {
+            engine->Pause();
+            engine->Shutdown();
+            engine.Reset();
+        }
+        pcmEffect.Reset();
+        if (ext && ext->src)
+            ext->src->Shutdown();
+        ext.Reset();
+        if (stream)
+            stream->Close();
+        stream.Reset();
+        events.Reset();
+        if (target) {
+            target->SetRoot(nullptr);
+            dc->Commit();
+        }
+        content.Reset();
+        visual.Reset();
+        target.Reset();
+        dc.Reset();
+        if (handle && handle != INVALID_HANDLE_VALUE)
+            CloseHandle(handle);
+        manager.Reset();
+        gpu.Reset();
+        if (mf)
+            MFShutdown();
+        if (com)
+            CoUninitialize();
+    }
+    HRESULT graphics() {
+        ComPtr<ID3D11DeviceContext> ctx;
+        CHECK(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+                                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                                nullptr, 0, D3D11_SDK_VERSION, &gpu, nullptr, &ctx));
+        ComPtr<ID3D10Multithread> mt;
+        CHECK(gpu.As(&mt));
+        mt->SetMultithreadProtected(TRUE);
+        UINT token = 0;
+        CHECK(MFCreateDXGIDeviceManager(&token, &manager));
+        CHECK(manager->ResetDevice(gpu.Get(), token));
+        ComPtr<IDXGIDevice> dx;
+        CHECK(gpu.As(&dx));
+        CHECK(DCompositionCreateDevice(dx.Get(), IID_PPV_ARGS(&dc)));
+        CHECK(dc->CreateTargetForHwnd(hwnd, TRUE, &target));
+        CHECK(dc->CreateVisual(&visual));
+        return target->SetRoot(visual.Get());
+    }
+    HRESULT custom(LPCWSTR url, bool automatic) {
+        ComPtr<IMFSourceResolver> resolver;
+        CHECK(MFCreateSourceResolver(&resolver));
+        MF_OBJECT_TYPE type = MF_OBJECT_INVALID;
+        ComPtr<IUnknown> obj;
+        CHECK(resolver->CreateObjectFromURL(url, MF_RESOLUTION_BYTESTREAM | MF_RESOLUTION_READ, networkConfig.Get(),
+                                            &type, &obj));
+        CHECK(obj.As(&stream));
+        obj.Reset();
+        DWORD flags = 0;
+        CHECK(stream->GetCapabilities(&flags));
+        if (!(flags & MFBYTESTREAM_IS_SEEKABLE))
+            return MF_E_BYTESTREAM_NOT_SEEKABLE;
+        if(!automatic) cfg = probe(stream.Get(), sample);
+        probeAudio(stream.Get(),mkvAudio);
+        CHECK(stream->SetCurrentPosition(0));
+        CHECK(resolver->CreateObjectFromByteStream(
+            stream.Get(), url,
+            MF_RESOLUTION_MEDIASOURCE | MF_RESOLUTION_CONTENT_DOES_NOT_HAVE_TO_MATCH_EXTENSION_OR_MIME_TYPE,
+            networkConfig.Get(), &type, &obj));
+        ext.Attach(new Extension);
+        CHECK(obj.As(&ext->src));
+        ComPtr<IMFPresentationDescriptor> pd;
+        CHECK(ext->src->CreatePresentationDescriptor(&pd));
+        DWORD count = 0;
+        CHECK(pd->GetStreamDescriptorCount(&count));
+        if (remote)
+            playback::tuneStream(stream.Get(), pd.Get());
+        audioIndices.assign(mkvAudio.size(), MAXDWORD);
+        ComPtr<IMFMediaTypeHandler> handler;
+        for (DWORD i = 0; i < count; i++) {
+            BOOL selected = FALSE;
+            ComPtr<IMFStreamDescriptor> sd;
+            ComPtr<IMFMediaTypeHandler> h;
+            GUID major = {};
+            CHECK(pd->GetStreamDescriptorByIndex(i, &selected, &sd));
+            CHECK(sd->GetMediaTypeHandler(&h));
+            if (SUCCEEDED(h->GetMajorType(&major)) && major == MFMediaType_Video) {
+                ++videoCount;
+                handler = h;
+            } else if (major == MFMediaType_Audio) {
+                // The source reader can enumerate streams by TrackNumber
+                // instead of TrackEntry order. Several tracks can share a codec.
+                DWORD id = 0;
+                if (SUCCEEDED(sd->GetStreamIdentifier(&id))) {
+                    for (size_t j = 0; j < mkvAudio.size(); ++j)
+                        if (mkvAudio[j].number == id) {
+                            audioIndices[j] = i;
+                            break;
+                        }
+                }
+            }
+        }
+        // A global record cannot be safely attributed to a particular track
+        // when several videos are present. Leave those descriptors unchanged.
+        if (videoCount != 1 || !cfg.eligible())
+            return S_OK;
+        ComPtr<IMFMediaType> media;
+        CHECK(handler->GetCurrentMediaType(&media));
+        GUID sub = {};
+        CHECK(media->GetGUID(MF_MT_SUBTYPE, &sub));
+        if (sub != MFVideoFormat_HEVC && sub != MFVideoFormat_HEVC_ES && sub != MFVideoFormat_H265 &&
+            sub.Data1 != 0x31687664 && sub.Data1 != 0x65687664)
+            return S_OK;
+        const wchar_t *tag = cfg.profile == 8 ? L"dvhe.08" : L"dvhe.05";
+        CHECK(media->SetString(renderer, tag));
+        CHECK(media->SetUINT32(forwardNAL, 62));
+        CHECK(media->SetUINT32(decodeOrder, TRUE));
+        CHECK(handler->SetCurrentMediaType(media.Get()));
+        // Confirm the descriptor that a new client of this source will see.
+        pd.Reset();
+        CHECK(ext->src->CreatePresentationDescriptor(&pd));
+        for (DWORD i = 0; i < count; i++) {
+            BOOL sel;
+            ComPtr<IMFStreamDescriptor> sd;
+            ComPtr<IMFMediaTypeHandler> h;
+            GUID major = {};
+            CHECK(pd->GetStreamDescriptorByIndex(i, &sel, &sd));
+            CHECK(sd->GetMediaTypeHandler(&h));
+            if (FAILED(h->GetMajorType(&major)) || major != MFMediaType_Video)
+                continue;
+            ComPtr<IMFMediaType> m;
+            CHECK(h->GetCurrentMediaType(&m));
+            WCHAR label[32] = {};
+            UINT32 nal = 0, order = 0;
+            if (SUCCEEDED(m->GetString(renderer, label, 32, nullptr)) && !wcscmp(label, tag) &&
+                SUCCEEDED(m->GetUINT32(forwardNAL, &nal)) && nal == 62 &&
+                SUCCEEDED(m->GetUINT32(decodeOrder, &order)) && order)
+                signaled = cfg.profile;
+        }
+        return S_OK;
+    }
+    HRESULT open(HWND window, LPCWSTR url, double seconds, double volume, bool automatic) {
+        hwnd = window;
+        urlPath = url;
+        gain = volume;
+        start = seconds;
+        CHECK(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+        com = true;
+        CHECK(MFStartup(MF_VERSION));
+        mf = true;
+        remote = !_wcsnicmp(url, L"https://", 8) || !_wcsnicmp(url, L"http://", 7);
+        if (remote)
+            networkConfig = playback::networkOptions();
+        if (!automatic) {
+            CHECK(custom(url, false));
+        } else if (sound::MpvApi::api().ready) {
+            if (FAILED(custom(url, true)) || mkvAudio.empty()) {
+                if (ext && ext->src)
+                    ext->src->Shutdown();
+                ext.Reset();
+                if (stream)
+                    stream->Close();
+                stream.Reset();
+                mkvAudio.clear();
+            }
+        }
+        if (ext && !mkvAudio.empty() && sound::MpvApi::api().ready) {
+            auto filtered = new VideoOnlySource(ext->src.Get());
+            ext->src.Attach(filtered);
+            separateAudio = true;
+        }
+        CHECK(graphics());
+        events.Attach(new Events);
+        ComPtr<IMFAttributes> a;
+        CHECK(MFCreateAttributes(&a, 5));
+        CHECK(a->SetUnknown(MF_MEDIA_ENGINE_CALLBACK, events.Get()));
+        if (networkConfig && !ext)
+            a->SetUnknown(MF_MEDIA_ENGINE_SOURCE_RESOLVER_CONFIG_STORE, networkConfig.Get());
+        CHECK(a->SetUnknown(MF_MEDIA_ENGINE_DXGI_MANAGER, manager.Get()));
+        CHECK(a->SetUINT32(MF_MEDIA_ENGINE_AUDIO_CATEGORY, AudioCategory_Movie)); // AudioCategory_Movie
+        if (ext)
+            CHECK(a->SetUnknown(MF_MEDIA_ENGINE_EXTENSION, ext.Get()));
+        ComPtr<IMFMediaEngineClassFactory> f;
+        CHECK(CoCreateInstance(CLSID_MFMediaEngineClassFactory, nullptr, CLSCTX_INPROC_SERVER,
+                               IID_PPV_ARGS(&f)));
+        ComPtr<IMFMediaEngine> base;
+        CHECK(f->CreateInstance(0, a.Get(), &base));
+        CHECK(base.As(&engine));
+        // This system MFT accepts PCM/float only. Its negotiated type lets
+        // diagnostics distinguish decoded audio from a requested fallback.
+        if(SUCCEEDED(CoCreateInstance(__uuidof(CResamplerMediaObject),nullptr,CLSCTX_INPROC_SERVER,
+                                     IID_PPV_ARGS(&pcmEffect))) &&
+           FAILED(engine->InsertAudioEffect(pcmEffect.Get(),TRUE)))
+            pcmEffect.Reset();
+        CHECK(engine->SetMuted(FALSE));
+        CHECK(engine->SetVolume(volume));
+        engine->SetPreload(MF_MEDIA_ENGINE_PRELOAD_AUTOMATIC);
+        BSTR path = SysAllocString(ext ? L"PrismaSource" : url);
+        if (!path)
+            return E_OUTOFMEMORY;
+        auto hr = engine->SetSource(path);
+        SysFreeString(path);
+        CHECK(hr);
+        begin = GetTickCount64();
+        return S_OK;
+    }
+    HRESULT resize() {
+        RECT r = {};
+        if (!GetClientRect(hwnd, &r) || r.right < 2 || r.bottom < 2)
+            return S_OK;
+        DWORD w = 0, h = 0;
+        engine->GetNativeVideoSize(&w, &h);
+        if (w == width && h == height && r.right == lastW && r.bottom == lastH)
+            return S_OK;
+        width = w;
+        height = h;
+        DWORD ax = 0, ay = 0;
+        engine->GetVideoAspectRatio(&ax, &ay);
+        if (!ax || !ay) {
+            ax = w;
+            ay = h;
+        }
+        LONG dw = r.right, dh = r.bottom;
+        if (ax && ay) {
+            double scale = std::min(double(dw) / ax, double(dh) / ay);
+            dw = std::max(1L, std::lround(ax * scale));
+            dh = std::max(1L, std::lround(ay * scale));
+        }
+        RECT dst = {0, 0, dw, dh};
+        CHECK(engine->UpdateVideoStream(nullptr, &dst, nullptr));
+        CHECK(visual->SetOffsetX((r.right - dw) / 2.f));
+        CHECK(visual->SetOffsetY((r.bottom - dh) / 2.f));
+        CHECK(dc->Commit());
+        lastW = r.right;
+        lastH = r.bottom;
+        return S_OK;
+    }
+    HRESULT attach() {
+        CHECK(engine->EnableWindowlessSwapchainMode(TRUE));
+        CHECK(resize());
+        CHECK(engine->GetVideoSwapchainHandle(&handle));
+        CHECK(dc->CreateSurfaceFromHandle(handle, &content));
+        CHECK(visual->SetContent(content.Get()));
+        CHECK(dc->Commit());
+        attached = true;
+        return S_OK;
+    }
+    GUID guid(DWORD index, REFGUID key) {
+        PROPVARIANT v = {};
+        GUID id = {};
+        if (SUCCEEDED(engine->GetStreamAttribute(index, key, &v)) && v.vt == VT_CLSID && v.puuid)
+            id = *v.puuid;
+        PropVariantClear(&v);
+        return id;
+    }
+    wstring str(DWORD index, REFGUID key) {
+        PROPVARIANT v = {};
+        wstring text;
+        if (SUCCEEDED(engine->GetStreamAttribute(index, key, &v)) && v.vt == VT_LPWSTR && v.pwszVal)
+            text = v.pwszVal;
+        PropVariantClear(&v);
+        return text;
+    }
+    DWORD number(DWORD index, REFGUID key, DWORD fallback = 0) {
+        PROPVARIANT v = {};
+        DWORD value = fallback;
+        if (SUCCEEDED(engine->GetStreamAttribute(index, key, &v)) && v.vt == VT_UI4)
+            value = v.ulVal;
+        PropVariantClear(&v);
+        return value;
+    }
+    static wstring mkvName(const mkv::Track &track) {
+        wstring label = track.features.ma ? L"DTS-HD MA" : sound::name(track.codec);
+        if (track.codec == sound::Codec::other) {
+            label = sound::wide(track.codecId);
+            if (label.rfind(L"A_", 0) == 0)
+                label.erase(0, 2);
+        }
+        if (track.features.x)
+            label += L" · DTS:X";
+        if (track.features.atmos)
+            label += L" · Dolby Atmos";
+        return label;
+    }
+    void addTrack(Track t) {
+        // Display numbers count only audio rows. They never select streams.
+        if (t.kind == 2)
+            t.name = std::to_wstring(++audioCount) + L" · " + t.name;
+        tracks.push_back(std::move(t));
+    }
+    void listTracks() {
+        DWORD count = 0;
+        if (FAILED(engine->GetNumberOfStreams(&count)))
+            return;
+        tracks.clear();
+        audioCount = 0;
+        std::vector<bool> mapped(mkvAudio.size());
+        for (DWORD i = 0; i < count && i < 256; ++i) {
+            auto type = guid(i, MF_MT_MAJOR_TYPE);
+            int kind = type == MFMediaType_Video ? 1 : type == MFMediaType_Audio ? 2 : 0;
+            if (!kind)
+                continue;
+            BOOL sel = FALSE;
+            engine->GetStreamSelection(i, &sel);
+            auto sub = guid(i, MF_MT_SUBTYPE);
+            auto language = str(i, MF_SD_LANGUAGE);
+            if (language.size() > 12)
+                language.clear();
+            sound::Source source{sound::classify(sub), i, number(i, MF_MT_AUDIO_NUM_CHANNELS),
+                                 number(i, MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000)};
+            wstring codec = sound::name(source.codec);
+            if (sub == MFAudioFormat_DTS_XLL)
+                codec = L"DTS-HD MA";
+            if (sub == MFAudioFormat_AAC)
+                codec = L"AAC";
+            if (sub == MFAudioFormat_MP3)
+                codec = L"MP3";
+            if (sub == MFAudioFormat_PCM || sub == MFAudioFormat_Float)
+                codec = L"PCM";
+            if (codec.empty()) {
+                for (int j = 0; j < 4; ++j) {
+                    unsigned c = (sub.Data1 >> (8 * j)) & 255;
+                    if (c >= 32 && c < 127)
+                        codec += (wchar_t)c;
+                }
+            }
+            bool primary = false;
+            if (kind == 1) {
+                auto profile = str(i, renderer);
+                if (!profile.empty())
+                    codec += L" " + profile;
+            } else {
+                for (size_t j = 0; j < mkvAudio.size(); ++j) {
+                    auto &t = mkvAudio[j];
+                    // MF can enumerate tracks by number while mpv follows
+                    // TrackEntry order, even for PCM, AAC and MP3.
+                    if (source.codec == sound::Codec::other &&
+                        ((codec == L"AAC" && t.codecId.rfind("A_AAC", 0) != 0) ||
+                         (codec == L"PCM" && t.codecId.rfind("A_PCM/", 0) != 0) ||
+                         (codec == L"MP3" && t.codecId != "A_MPEG/L3")))
+                        continue;
+                    if (mapped[j] || (source.codec != t.codec &&
+                                      !(source.codec == sound::Codec::hd && t.codec == sound::Codec::dts) &&
+                                      !(source.codec == sound::Codec::dts && t.codec == sound::Codec::hd)))
+                        continue;
+                    mapped[j] = true;
+                    source.number = t.number;
+                    if (t.codec == sound::Codec::hd)
+                        source.codec = t.codec;
+                    if (t.features.hd || t.features.atmos)
+                        codec = mkvName(t);
+                    primary = t.primary;
+                    break;
+                }
+            }
+            auto label = (language.empty() ? L"" : language + L" ") + codec;
+            if (kind == 1)
+                label = std::to_wstring(i + 1) + L" · " + label;
+            addTrack({i, kind, !!sel, label, source, primary, language});
+        }
+        // Media Foundation can omit TrueHD and DTS entirely. Expose these
+        // tracks separately, without inventing Media Engine stream indices.
+        for (size_t j = 0; j < mkvAudio.size(); ++j) {
+            auto &t = mkvAudio[j];
+            if (mapped[j] || (!separateAudio && t.codec == sound::Codec::other))
+                continue;
+            wstring language(t.language.begin(), t.language.end());
+            wstring label = (language.empty() ? L"" : language + L" ") + mkvName(t);
+            addTrack({MAXDWORD,
+                      2,
+                      false,
+                      label,
+                      {t.codec, j < audioIndices.size() ? audioIndices[j] : MAXDWORD, t.channels, t.rate,
+                       t.number},
+                      t.primary,
+                      language});
+        }
+        syncAudioTracks();
+        if (decoded || (mpv && !mpv->loaded && haveAudio) || (!actual && haveAudio && keepTrack()))
+            for (auto &t : tracks)
+                if (t.kind == 2)
+                    t.selected = sameAudio(t, requested);
+    }
+    HRESULT selectMF(int kind, DWORD index) {
+        bool change = false;
+        for (auto &t : tracks)
+            if (t.kind == kind && t.index != MAXDWORD) {
+                BOOL was = FALSE;
+                CHECK(engine->GetStreamSelection(t.index, &was));
+                if (!!was != (t.index == index)) {
+                    CHECK(engine->SetStreamSelection(t.index, t.index == index));
+                    change = true;
+                }
+            }
+        if (change)
+            CHECK(engine->ApplyStreamSelections());
+        events->dirty = true;
+        return S_OK;
+    }
+    bool canDecode(const Track &t) {
+        if (t.index == MAXDWORD || std::find(badPCM.begin(), badPCM.end(), t.index) != badPCM.end() ||
+            t.source.codec == sound::Codec::truehd)
+            return false;
+        if (t.source.codec == sound::Codec::other)
+            return true;
+        MFT_REGISTER_TYPE_INFO in = {MFMediaType_Audio, guid(t.index, MF_MT_SUBTYPE)};
+        IMFActivate **decoders = nullptr;
+        UINT32 count = 0;
+        HRESULT hr = MFTEnumEx(MFT_CATEGORY_AUDIO_DECODER, MFT_ENUM_FLAG_ALL | MFT_ENUM_FLAG_SORTANDFILTER,
+                               &in, nullptr, &decoders, &count);
+        for (UINT32 i = 0; i < count; ++i)
+            decoders[i]->Release();
+        CoTaskMemFree(decoders);
+        // OEM decoders may be available to Media Engine only. Keep its
+        // original selection eligible unless the PCM probe ruled it out.
+        return (SUCCEEDED(hr) && count > 0) || t.index == initialAudio;
+    }
+    static bool sameAudio(const Track &a, const Track &b) {
+        if (a.source.number || b.source.number)
+            return a.source.number == b.source.number;
+        if (a.index != MAXDWORD || b.index != MAXDWORD)
+            return a.index == b.index;
+        return a.aid > 0 && a.aid == b.aid;
+    }
+    bool keepTrack() const { return explicitTrack || audioCount == 1; }
+    HRESULT unavailable(const wstring &reason) {
+        selectMF(2, MAXDWORD);
+        actual = 0;
+        verifyingPCM = false;
+        mode = keepTrack() ? L"Faixa selecionada indisponível" : L"Sem faixa PCM disponível";
+        detail = reason + L" · decodificador ou saída indisponível";
+        return S_OK;
+    }
+    HRESULT pcm(wstring reason, bool alternative = false) {
+        mpv.reset();
+        decoded.reset();
+        verifyPosition = engine->GetCurrentTime();
+        verifyingPCM = true;
+        mode = L"PCM solicitado · Media Foundation";
+        detail = reason;
+        int index = manual;
+        ComPtr<IMFMediaEngineAudioEndpointId> out;
+        // Reopening the same endpoint also restarts the audio clock.
+        const wstring wanted = index ? devices[index].id : L"";
+        if (wanted != pcmEndpoint) {
+            if (SUCCEEDED(engine.As(&out)) &&
+                SUCCEEDED(out->SetAudioEndpointId(index ? wanted.c_str() : nullptr))) {
+                pcmEndpoint = wanted;
+            } else {
+                if (out)
+                    out->SetAudioEndpointId(nullptr);
+                pcmEndpoint.clear();
+                index = 0;
+                detail += L" · saída padrão do Windows";
+            }
+        }
+        actual = index ? index : (devices.size() > 1 && devices[1].preferred ? 1 : 0);
+        DWORD target = requested.index;
+        // Keep the renderer's playable default on automatic fallback. A
+        // splitter may list an additional compressed track it cannot decode.
+        if (alternative || (!keepTrack() && initialAudio != MAXDWORD && target != initialAudio) ||
+            !canDecode(requested) || FAILED(selectMF(2, target))) {
+            if (keepTrack())
+                return unavailable(detail);
+            target = MAXDWORD;
+            int best = -1;
+            for (const auto &t : tracks) {
+                if (t.kind != 2 || t.index == requested.index || !canDecode(t))
+                    continue;
+                int score = (!requested.language.empty() && t.language == requested.language ? 100 : 0) +
+                            (t.index == lastPCM ? 8 : 0) + (t.index == initialAudio ? 4 : 0) +
+                            (t.source.codec == sound::Codec::ac3 ? 2 : 0);
+                if (score > best) {
+                    target = t.index;
+                    best = score;
+                }
+            }
+            if (target == MAXDWORD || FAILED(selectMF(2, target)))
+                return unavailable(detail);
+            detail += L" · faixa alternativa";
+        }
+        lastPCM = target;
+        CHECK(engine->SetMuted(FALSE));
+        return engine->SetVolume(gain);
+    }
+    int defaultDevice() const {
+        if (manual)
+            return manual;
+        for (size_t i = 1; i < devices.size(); ++i)
+            if (devices[i].preferred)
+                return int(i);
+        return 0;
+    }
+    HRESULT startDecoded(double target, unsigned presentation, wstring reason) {
+        mpv.reset();
+        decoded.reset();
+        int ep = defaultDevice();
+        if (!ep || speed != 1 || (!presentation && requested.source.codec != sound::Codec::truehd))
+            return pcm(reason);
+        if (FAILED(engine->SetMuted(TRUE)) || FAILED(selectMF(2, MAXDWORD)))
+            return pcm(L"Não foi possível separar a faixa de áudio");
+        actual = ep;
+        verifyingPCM = false;
+        mode = presentation ? L"Preparando áudio espacial" : L"Decodificando TrueHD";
+        detail = reason;
+        try {
+            decoded = std::make_unique<sound::DecodedOutput>(presentation);
+            decoded->start(engine, urlPath, requested.source, target, devices[ep], float(gain));
+        } catch (...) {
+            return pcm(L"Falha ao iniciar o decodificador");
+        }
+        return started ? bufferAudio() : S_OK;
+    }
+    HRESULT shared(double target, wstring reason) {
+        mpv.reset();
+        int ep = defaultDevice();
+        bool thd = requested.source.codec == sound::Codec::truehd;
+        if (speed == 1 && !forcePCM && ep && sound::hasSpatial(devices[ep]))
+            return startDecoded(target, thd ? 3 : 2, reason);
+        if (thd && speed == 1 && ep)
+            return startDecoded(target, 0, reason);
+        return pcm(reason);
+    }
+    // Map MKV track numbers (not Media Foundation stream indices) to
+    // libmpv's one-based audio IDs. The two demuxers can omit different tracks.
+    int audioId(const Track &track) const {
+        if (track.aid)
+            return track.aid;
+        if (track.source.number) {
+            for (size_t j = 0; j < mkvAudio.size(); ++j)
+                if (mkvAudio[j].number == track.source.number)
+                    return int(j) + 1;
+        }
+        int ordinal = 0;
+        for (auto &t : tracks)
+            if (t.kind == 2) {
+                ++ordinal;
+                if (t.index == track.index && t.source.number == track.source.number)
+                    return ordinal;
+            }
+        return 0;
+    }
+    void syncAudioTracks() {
+        if (!mpv || !mpv->loaded)
+            return;
+        for (auto &t : tracks)
+            if (t.kind == 2) {
+                t.aid = mpv->idForSource(t.source.number, audioId(t));
+                t.selected = false;
+            }
+        for (auto &a : mpv->tracks) {
+            if (a.id <= 0)
+                continue;
+            auto it = std::find_if(tracks.begin(), tracks.end(),
+                                   [&](const Track &t) { return t.kind == 2 && t.aid == a.id; });
+            if (it == tracks.end()) {
+                Track t;
+                t.kind = 2;
+                t.index = t.source.index = MAXDWORD;
+                t.aid = a.id;
+                t.language = sound::wide(a.lang);
+                if (a.codec == "truehd")
+                    t.source.codec = sound::Codec::truehd;
+                if (a.codec == "eac3")
+                    t.source.codec = sound::Codec::eac3;
+                if (a.codec == "ac3")
+                    t.source.codec = sound::Codec::ac3;
+                if (a.codec == "dts")
+                    t.source.codec = sound::Codec::dts;
+                t.name = (t.language.empty() ? L"" : t.language + L" ") + sound::wide(a.codec);
+                addTrack(std::move(t));
+                it = tracks.end() - 1;
+            }
+            if (a.atmos() && it->name.find(L"Dolby Atmos") == wstring::npos)
+                it->name += L" · Dolby Atmos";
+            it->selected = a.id == mpv->selected && (!explicitTrack || sameAudio(*it, requested));
+            if (it->selected) {
+                if (!explicitTrack)
+                    requested = *it;
+                haveAudio = true;
+            }
+        }
+    }
+    void releaseExclusiveEndpoint(int ep) {
+        // A deselected Media Engine renderer can still hold the shared
+        // device. Move that silent renderer, never the Windows default.
+        if (!devices[ep].preferred && devices[ep].id != pcmEndpoint)
+            return;
+        ComPtr<IMFMediaEngineAudioEndpointId> out;
+        if (FAILED(engine.As(&out)))
+            return;
+        for (size_t i = 1; i < devices.size(); ++i) {
+            if (int(i) == ep)
+                continue;
+            if (SUCCEEDED(out->SetAudioEndpointId(devices[i].id.c_str()))) {
+                pcmEndpoint = devices[i].id;
+                break;
+            }
+        }
+    }
+    void setMode(int mode) {
+        forcePCM = mode == 1;
+        preferHDMI = mode == 2;
+        useSpatial = mode == 3;
+        multichannelPCM = mode == 4;
+    }
+    bool wantsHDMI(int ep) const {
+        return ep > 0 && !forcePCM && !multichannelPCM && !useSpatial &&
+               (preferHDMI || devices[ep].display);
+    }
+    bool wantBitstream() {
+        pcmReason.clear();
+        const int ep = defaultDevice();
+        if (!wantsHDMI(ep))
+            return false;
+        const auto &src = requested.source;
+        if (!haveAudio || src.codec == sound::Codec::other) {
+            if (preferHDMI)
+                pcmReason = L"Formato sem passthrough";
+        } else if (gain != 1)
+            pcmReason = L"Passthrough requer volume do Prisma em 100%";
+        else if (speed != 1)
+            pcmReason = L"Passthrough requer velocidade 1×";
+        else if (sharedOnly)
+            pcmReason = L"Não foi possível iniciar a saída exclusiva";
+        else if (preferHDMI || !sound::routes(devices, ep, src.codec, src.channels, src.rate).empty())
+            return true;
+        else
+            pcmReason = L"Formato não anunciado pela saída HDMI";
+        return false;
+    }
+    // A remote audio reader opens its own connection. Keep the master
+    // clock at the requested position until that reader can start there.
+    HRESULT bufferAudio() {
+        if (!remote || (!mpv && !decoded) || !std::isfinite(engine->GetDuration()) ||
+            engine->GetDuration() <= 0 || (!bufferingAudio && (audioResumeAt || engine->IsPaused())))
+            return S_OK;
+        if (!engine->IsPaused())
+            CHECK(engine->Pause());
+        bufferingAudio = true;
+        audioResumeAt = GetTickCount64() + 12000;
+        return S_OK;
+    }
+    bool audioBuffered() const {
+        if (mpv)
+            return mpv->primed && mpv->get("seeking") != "yes";
+        if (decoded)
+            return decoded->prepared;
+        return true;
+    }
+    HRESULT route(double target) {
+        mpv.reset();
+        decoded.reset();
+        pcmReason.clear();
+        verifyingPCM = false;
+        events->dirty = true;
+        int ep = defaultDevice();
+        if (useSpatial && haveAudio && speed == 1 && ep && sound::hasSpatial(devices[ep]) &&
+            requested.source.codec != sound::Codec::other)
+            return shared(target, L"Áudio espacial do Windows");
+        if (!ep)
+            return haveAudio ? pcm(L"Sem saída WASAPI") : S_OK;
+        // No parallel Media Foundation sound. Avoid muting the entire
+        // process mixer session, which can also silence shared WASAPI.
+        if (FAILED(selectMF(2, MAXDWORD)))
+            return pcm(L"Falha ao separar a faixa");
+        if (FAILED(engine->SetMuted(FALSE)))
+            return pcm(L"Falha no controle de áudio");
+        bool bitstream = wantBitstream();
+        if (bitstream && !separateAudio)
+            releaseExclusiveEndpoint(ep);
+        int aid = haveAudio ? audioId(requested) : 0;
+        actual = ep;
+        mpv = std::make_unique<sound::MpvAudio>();
+        if (!mpv->open(urlPath, devices[ep], aid, target, gain, speed, bitstream, forcePCM || stereoRetry,
+                       requested.source.number, audioCount == 1, remote ? audioTrust.file() : L"")) {
+            auto why = mpv->detail.empty() ? L"libmpv indisponível" : mpv->detail;
+            mpv.reset();
+            if (bitstream) {
+                sharedOnly = true;
+                return route(target);
+            }
+            if (!haveAudio) {
+                mode = L"Sem áudio";
+                return S_OK;
+            }
+            return shared(target, why);
+        }
+        mode = bitstream ? L"Negociando HDMI · libmpv" : L"Abrindo áudio · libmpv";
+        detail = L"";
+        return started ? bufferAudio() : S_OK;
+    }
+    HRESULT updateMpv() {
+        const bool hold = engine->IsPaused() || engine->IsSeeking() ||
+                          engine->GetReadyState() < MF_MEDIA_ENGINE_READY_HAVE_FUTURE_DATA;
+        bool loaded = mpv->loaded;
+        HRESULT hr = mpv->tick(engine->GetCurrentTime(), hold, engine->GetDuration());
+        if (!loaded && mpv->loaded)
+            syncAudioTracks();
+        if (FAILED(hr)) {
+            bool retry = mpv->exclusive;
+            mpv.reset();
+            if (retry) {
+                // Clear audio-spdif by rebuilding in shared mode once.
+                sharedOnly = true;
+                return route(engine->GetCurrentTime());
+            }
+            if (!haveAudio) {
+                mode = L"Sem faixa de áudio";
+                actual = 0;
+                return S_OK;
+            }
+            if (!stereoRetry && (keepTrack() || (!forcePCM && hr != MF_E_INVALIDMEDIATYPE &&
+                                                 hr != MF_E_INVALID_FILE_FORMAT))) {
+                stereoRetry = true;
+                return route(engine->GetCurrentTime());
+            }
+            if (!keepTrack() && separateAudio && rejectedTracks.size() < 3) {
+                rejectedTracks.push_back(audioId(requested));
+                const Track *next = nullptr;
+                for (const auto &t : tracks) {
+                    if (t.kind != 2 || std::find(rejectedTracks.begin(), rejectedTracks.end(), audioId(t)) !=
+                                           rejectedTracks.end())
+                        continue;
+                    if (!next)
+                        next = &t;
+                    if (!requested.language.empty() && t.language == requested.language) {
+                        next = &t;
+                        break;
+                    }
+                }
+                if (next) {
+                    requested = *next;
+                    stereoRetry = false;
+                    return route(engine->GetCurrentTime());
+                }
+            }
+            wchar_t reason[96];
+            swprintf(reason, 96, L"Falha libmpv · %08X", unsigned(hr));
+            return shared(engine->GetCurrentTime(), reason);
+        }
+        if (mpv->ready) {
+            mode = mpv->status;
+            detail = mpv->detail;
+            if (!mpv->encoded && !pcmReason.empty())
+                detail += L" · " + pcmReason;
+            if (stereoRetry)
+                detail += L" · mix estéreo";
+            if (!rejectedTracks.empty())
+                detail += L" · faixa alternativa";
+        }
+        return S_OK;
+    }
+    HRESULT choose(int idx) {
+        if (idx < 0 || size_t(idx) >= tracks.size())
+            return E_INVALIDARG;
+        auto t = tracks[idx];
+        if (t.kind == 1)
+            return selectMF(1, t.index);
+        // Clicking an already playing default track makes that choice
+        // explicit too. A later output failure may only change the decoder.
+        explicitTrack = true;
+        rejectedTracks.clear();
+        if (t.selected && sameAudio(t, requested) && (mpv || decoded || actual))
+            return S_OK;
+        // Keep the playback thread responsive. Only resume a pause we own.
+        // A second switch replaces the old deadline instead of stacking timers.
+        const bool resume = audioResumeAt || (started && !engine->IsPaused());
+        if (resume) {
+            bufferingAudio = false;
+            if (!engine->IsPaused())
+                CHECK(engine->Pause());
+            audioResumeAt = GetTickCount64() + 5000;
+        }
+        requested = t;
+        stereoRetry = false;
+        haveAudio = true;
+        HRESULT hr = route(engine->GetCurrentTime());
+        events->dirty = true;
+        if (FAILED(hr) && resume)
+            audioResumeAt = GetTickCount64();
+        return hr;
+    }
+    HRESULT device(int i) {
+        if (i < 0 || size_t(i) >= devices.size())
+            return E_INVALIDARG;
+        manual = i;
+        savedEndpoint = devices[i].id;
+        stereoRetry = false;
+        sharedOnly = false;
+        return route(engine->GetCurrentTime());
+    }
+    HRESULT updateAudio() {
+        if (mpv)
+            CHECK(updateMpv());
+        if (verifyingPCM && pcmEffect && engine->HasAudio()) {
+            ComPtr<IMFMediaType> type;
+            GUID id = {};
+            if (SUCCEEDED(pcmEffect->GetOutputCurrentType(0, &type)) &&
+                SUCCEEDED(type->GetGUID(MF_MT_SUBTYPE, &id)) &&
+                (id == MFAudioFormat_PCM || id == MFAudioFormat_Float)) {
+                mode = L"PCM · " +
+                       std::to_wstring(MFGetAttributeUINT32(type.Get(), MF_MT_AUDIO_NUM_CHANNELS, 0)) +
+                       L" canais · " +
+                       std::to_wstring(MFGetAttributeUINT32(type.Get(), MF_MT_AUDIO_SAMPLES_PER_SECOND, 0)) +
+                       L" Hz";
+                verifyingPCM = false;
+            }
+        }
+        if (decoded) {
+            HRESULT hr = decoded->result;
+            unsigned level = decoded->presentation;
+            const auto timeout = remote && !decoded->channels ? 15000 : 5000;
+            if (hr == S_OK && GetTickCount64() > decoded->progress.load() + timeout)
+                hr = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+            if (FAILED(hr)) {
+                wchar_t code[16] = {};
+                swprintf(code, 16, L"%08X", unsigned(hr));
+                std::wstring why =
+                    L"Falha em " + wstring(sound::name(requested.source.codec)) + L" · " + code;
+                decoded.reset();
+                if (requested.source.codec == sound::Codec::truehd) {
+                    if (level == 3)
+                        return startDecoded(engine->GetCurrentTime(), 2, why + L" · mix multicanal");
+                    if (level == 2)
+                        return startDecoded(engine->GetCurrentTime(), 0, why + L" · mix estéreo");
+                }
+                if (useSpatial) {
+                    useSpatial = false;
+                    return route(engine->GetCurrentTime());
+                }
+                return pcm(why, requested.source.codec == sound::Codec::truehd);
+            }
+            if (hr == S_FALSE)
+                mode = L"Fim da faixa de áudio";
+            else if (decoded->channels) {
+                unsigned objects = decoded->objects;
+                mode = level ? L"Espacial Windows · " : L"PCM estéreo · ";
+                mode += sound::name(requested.source.codec);
+                if (objects)
+                    mode += L" · " + std::to_wstring(objects) + L" objetos";
+                else if (level)
+                    mode += L" · " + std::to_wstring(decoded->channels.load()) + L" canais";
+            }
+        }
+        if (verifyingPCM && pcmEffect && !engine->IsPaused() && !engine->IsSeeking() &&
+            engine->GetCurrentTime() > verifyPosition + 2 && lastPCM != MAXDWORD) {
+            auto failed = lastPCM;
+            for (auto &t : tracks)
+                if (t.kind == 2 && t.index == failed && t.source.codec != sound::Codec::other) {
+                    badPCM.push_back(failed);
+                    return pcm(L"Sem confirmação de PCM", true);
+                }
+            verifyingPCM = false;
+        }
+        if (GetTickCount64() - lastDevices >= 3000) {
+            lastDevices = GetTickCount64();
+            auto fresh = sound::endpoints();
+            if (fresh.size() != devices.size() ||
+                !std::equal(fresh.begin(), fresh.end(), devices.begin(),
+                            [](auto &a, auto &b) { return a.id == b.id && a.preferred == b.preferred; })) {
+                auto id = devices[defaultDevice()].id;
+                devices = std::move(fresh);
+                manual = 0;
+                for (size_t i = 1; i < devices.size(); ++i)
+                    if (devices[i].id == savedEndpoint)
+                        manual = int(i);
+                if (id == devices[defaultDevice()].id) {
+                    if (actual)
+                        actual = defaultDevice();
+                    return S_OK;
+                }
+                sharedOnly = false;
+                stereoRetry = false;
+                return route(engine->GetCurrentTime());
+            }
+        }
+        return S_OK;
+    }
+    HRESULT poll() {
+        CHECK(events->error.load());
+        if (!started && GetTickCount64() - begin > 30000)
+            return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+        if (!events->loaded && engine->GetReadyState() < MF_MEDIA_ENGINE_READY_HAVE_METADATA)
+            return S_FALSE;
+        if (!attached) {
+            HRESULT hr = attach();
+            if (FAILED(hr))
+                return hr;
+        }
+        if (events->dirty.exchange(false))
+            listTracks();
+        // Network sources can publish the only audio stream after video
+        // metadata. Bind it once, without simulating a manual track change.
+        if (started && !haveAudio && audioCount == 1) {
+            auto it = std::find_if(tracks.begin(), tracks.end(), [](const Track &t) { return t.kind == 2; });
+            if (it != tracks.end()) {
+                requested = *it;
+                haveAudio = true;
+                CHECK(route(engine->GetCurrentTime()));
+            }
+        }
+        if (!started) {
+            devices = sound::endpoints();
+            lastDevices = GetTickCount64();
+            if (!savedEndpoint.empty())
+                for (size_t i = 1; i < devices.size(); ++i)
+                    if (devices[i].id == savedEndpoint)
+                        manual = int(i);
+            int dv = -1, first = -1, primary = -1;
+            bool onlyPrimary =
+                std::count_if(mkvAudio.begin(), mkvAudio.end(), [](const auto &t) { return t.primary; }) == 1;
+            for (size_t j = 0; j < tracks.size(); ++j) {
+                auto &t = tracks[j];
+                if (t.kind == 1 &&
+                    (t.name.find(L"dvhe.") != wstring::npos || t.name.find(L"dvh1.") != wstring::npos))
+                    dv = int(j);
+                if (t.kind == 2) {
+                    if (first < 0 || t.selected)
+                        first = int(j);
+                    if (t.selected)
+                        initialAudio = lastPCM = t.index;
+                    if (onlyPrimary && t.primary && primary < 0)
+                        primary = int(j);
+                }
+            }
+            if (dv >= 0 && !tracks[dv].selected)
+                choose(dv);
+            if (first >= 0) {
+                haveAudio = true;
+                requested = tracks[primary >= 0 ? primary : first];
+                if (restoreTrack >= 0 && size_t(restoreTrack) < tracks.size() && tracks[restoreTrack].kind == 2) {
+                    requested = tracks[restoreTrack];
+                    explicitTrack = true;
+                }
+            }
+            double duration = engine->GetDuration();
+            double target = 0;
+            if (start > 0 && std::isfinite(duration) && start < duration - 1 &&
+                SUCCEEDED(engine->SetCurrentTime(start)))
+                target = start;
+            CHECK(route(target));
+            CHECK(engine->Play());
+            started = true;
+            CHECK(bufferAudio());
+        }
+        CHECK(updateAudio());
+        if (audioResumeAt && (GetTickCount64() >= audioResumeAt || (bufferingAudio && audioBuffered()))) {
+            audioResumeAt = 0;
+            bufferingAudio = false;
+            if (!events->ended && engine->IsPaused())
+                CHECK(engine->Play());
+        }
+        CHECK(resize());
+        return S_OK;
+    }
+};
+} // namespace
+// Calls for a given instance are serialized on its own MTA thread.
+struct Snapshot {
+    double position, duration;
+    int width, height, areaW, areaH, paused, ended, waiting, profile, compat, rpu, signaled, tracks, devices,
+        audio, sample;
+};
+static_assert(sizeof(Snapshot) == 80, "Snapshot layout");
+API HRESULT PR_Open(void **result, HWND win, LPCWSTR url, double start, double volume, int automatic) {
+    *result = nullptr;
+    try {
+        std::unique_ptr<Player> p(new Player);
+        p->forcePCM = (automatic & 2) != 0;
+        p->sharedOnly = (automatic & 4) != 0;
+        p->restoreTrack = (automatic >> 8) - 1;
+        CHECK(p->open(win, url, start, volume, (automatic & 1) != 0));
+        *result = p.release();
+        return S_OK;
+    } catch (...) {
+        return E_OUTOFMEMORY;
+    }
+}
+API void PR_Close(Player *p) { delete p; }
+API HRESULT PR_AudioPreferences(Player *p, int mode, LPCWSTR endpoint) {
+    if (p->started || mode < 0 || mode > 4)
+        return E_INVALIDARG;
+    try {
+        p->setMode(mode);
+        p->savedEndpoint = endpoint ? endpoint : L"";
+        return S_OK;
+    } catch (...) {
+        return E_OUTOFMEMORY;
+    }
+}
+API int PR_AudioHoldSeconds(Player *p) {
+    if (p->bufferingAudio)
+        return -1; // automatic start as soon as the reader is ready
+    const auto now = GetTickCount64();
+    return p->audioResumeAt > now ? int((p->audioResumeAt - now + 999) / 1000) : 0;
+}
+API HRESULT PR_Poll(Player *p, Snapshot *s) {
+    try {
+        HRESULT hr = p->poll();
+        if (hr != S_OK)
+            return hr;
+        auto e = p->engine.Get();
+        *s = {e->GetCurrentTime(),
+              e->GetDuration(),
+              int(p->width),
+              int(p->height),
+              int(p->lastW),
+              int(p->lastH),
+              !!e->IsPaused(),
+              int(p->events->ended.load()),
+              int(p->events->waiting.load()),
+              p->cfg.profile,
+              p->cfg.compat,
+              int(p->cfg.rpu),
+              p->signaled,
+              int(p->tracks.size()),
+              int(p->devices.size()),
+              int((p->mpv && p->mpv->ready) || p->decoded || e->HasAudio()),
+              int(p->sample)};
+        return S_OK;
+    } catch (...) {
+        return E_FAIL;
+    }
+}
+API int PR_Label(Player *p, int index, int device, wchar_t *text, int size) {
+    if (index < 0 || size <= 0)
+        return 0;
+    if (device == 2) {
+        const auto &status = index == 0 ? p->mode : index == 2 ? p->pcmReason : p->detail;
+        lstrcpynW(text, status.c_str(), size);
+        return 1;
+    }
+    if (device) {
+        if (size_t(index) >= p->devices.size())
+            return 0;
+        lstrcpynW(text, device == 3 ? p->devices[index].id.c_str() : p->devices[index].label.c_str(), size);
+        return 3 | (index == p->manual ? 16 : 0) | (index == p->actual ? 32 : 0) | (p->forcePCM ? 64 : 0) |
+               (p->preferHDMI ? 128 : 0) | (p->useSpatial ? 256 : 0) | (p->multichannelPCM ? 512 : 0);
+    }
+    if (size_t(index) >= p->tracks.size())
+        return 0;
+    auto &t = p->tracks[index];
+    lstrcpynW(text, t.name.c_str(), size);
+    return t.kind + (t.selected ? 16 : 0);
+}
+API HRESULT PR_Command(Player *p, int op, double value) {
+    auto e = p->engine.Get();
+    if (!std::isfinite(value) || value < 0 || value > INT_MAX)
+        return E_INVALIDARG;
+    try {
+        switch (op) {
+        case 1:
+            p->audioResumeAt = 0;
+            p->bufferingAudio = false;
+            return e->IsPaused() ? e->Play() : e->Pause();
+        case 2:
+            CHECK(e->SetCurrentTime(value));
+            p->stereoRetry = false;
+            if (p->mpv) {
+                if (p->mpv->done || !p->mpv->seek(value))
+                    CHECK(p->route(value));
+            } else if (p->decoded || (p->haveAudio && (p->separateAudio || !p->actual || !e->HasAudio()))) {
+                CHECK(p->route(value));
+            }
+            return p->bufferAudio();
+        case 3:
+            if (value < 0 || value > 1)
+                return E_INVALIDARG;
+            if (p->mpv) {
+                bool boundary = (p->gain == 1) != (value == 1);
+                p->gain = value;
+                if (boundary && p->wantsHDMI(p->defaultDevice()))
+                    return p->route(e->GetCurrentTime());
+                return p->mpv->volume(value) ? S_OK : E_FAIL;
+            }
+            if (p->decoded && !(p->wantsHDMI(p->defaultDevice()) && value == 1 && !p->sharedOnly)) {
+                p->gain = value;
+                p->decoded->gain = float(value);
+                return S_OK;
+            }
+            if (p->gain != 1 && value != 1) {
+                p->gain = value;
+                return e->SetVolume(value);
+            }
+            p->gain = value;
+            return p->route(e->GetCurrentTime());
+        case 4:
+            CHECK(e->SetPlaybackRate(value));
+            p->speed = value;
+            return p->route(e->GetCurrentTime());
+        case 5:
+            return p->choose((int)value);
+        case 6:
+            return p->device((int)value);
+        case 7:
+            if (value > 4)
+                return E_INVALIDARG;
+            p->setMode(int(value));
+            p->stereoRetry = false;
+            p->sharedOnly = false;
+            return p->route(e->GetCurrentTime());
+        }
+    } catch (...) {
+        return E_FAIL;
+    }
+    return E_INVALIDARG;
+}

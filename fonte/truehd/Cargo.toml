@@ -1,0 +1,14 @@
+[package]
+name = "prisma_truehd"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+truehd = "=0.9.0"
+
+[profile.release]
+overflow-checks = true

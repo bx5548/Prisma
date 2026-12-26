@@ -1,0 +1,9 @@
+/.tools/
+/Prisma-*/
+/*.zip
+/*.exe*
+/*.dll
+/Testes-HDMI/*.mp4
+/Testes-HDMI/*.mkv
+target/
+.env*
