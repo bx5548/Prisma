@@ -1,6 +1,13 @@
-# Prisma 0.9.9 · prévia para Windows 11 x64
+<p align="center">
+  <img src="fonte/Prisma.png" width="112" height="112" alt="Ícone do Prisma">
+</p>
 
-Player de mídia para Windows com foco em Dolby Vision e áudio espacial.
+<h1 align="center">Prisma</h1>
+
+<p align="center">
+  Player de mídia para Windows com foco em Dolby Vision e áudio espacial.<br>
+  <strong>0.9.9 · prévia para Windows 11 x64</strong>
+</p>
 
 Extraia a pasta inteira em um diretório novo. Feche a versão anterior e abra Prisma.exe. Prisma.UI.exe e Prisma.Engine.dll fazem parte do aplicativo. Mantenha as DLLs na mesma pasta, inclusive libmpv-2.dll. O pacote já inclui os decodificadores do FFmpeg dentro dessa biblioteca. A versão é portátil e sem assinatura digital.
 
