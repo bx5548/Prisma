@@ -11,6 +11,18 @@ class SubtitlesTest
     }
     static void Main(string[] args)
     {
+        using (var view = new Prisma.CaptionView())
+        using (var font = new System.Drawing.Font("Segoe UI", 24, System.Drawing.GraphicsUnit.Pixel))
+        using (var bitmap = new System.Drawing.Bitmap(640, 240)) {
+            view.Font = font;
+            view.Limit = bitmap.Size;
+            view.Text = "Legenda padrão";
+            Check(view.Region == null && view.ForeColor.ToArgb() == System.Drawing.Color.White.ToArgb(), "default style");
+            view.Appearance = new Prisma.CaptionStyle { background=false, outline=true, shadow=true, color="#ffdf00" };
+            view.Text = "Ação e emoção\nSegunda linha";
+            view.DrawToBitmap(bitmap, view.Bounds);
+            Check(view.Region != null && !view.Region.IsVisible(0,0) && view.ForeColor.G == 223, "custom style");
+        }
         Check(Prisma.LookupUrl("tt0133093").EndsWith("movie/tt0133093.json"), "movie");
         Check(Prisma.LookupUrl("tt0944947:1:2").EndsWith("series/tt0944947:1:2.json"), "series");
         Check(Prisma.LookupUrl("file://a") == null && Prisma.LookupUrl("tt1234567/") == null, "id");

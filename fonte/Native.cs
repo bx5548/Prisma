@@ -239,6 +239,7 @@ sealed partial class Prisma : Form
         public string name { get; set; }
         public bool openSubtitles { get; set; }
         public string videoId { get; set; }
+        public CaptionStyle caption { get; set; }
         public bool automatic { get; set; }
         public bool dv { get; set; }
         public bool hdr { get; set; }
@@ -250,6 +251,9 @@ sealed partial class Prisma : Form
     {
         token = request.token; fav = request.favorite;
         subtitleEnabled = request.openSubtitles;
+        caption.Text = "";
+        caption.Appearance = request.caption ?? new CaptionStyle();
+        UpdateCaptionFont();
         videoId = request.videoId ?? "";
         Uri uri;
         if (!string.IsNullOrEmpty(request.url))
@@ -297,7 +301,7 @@ sealed partial class Prisma : Form
     {
         var d = current.data;
         var b = new System.Text.StringBuilder();
-        b.AppendLine("Prisma 0.9.9 · Media Foundation / Direct3D 11 / DirectComposition");
+        b.AppendLine("Prisma 0.9.10 · Media Foundation / Direct3D 11 / DirectComposition");
         b.AppendLine("Fonte · " + (announcedDV ? (announcedHDR ? "DV + HDR anunciados" : "DV anunciado") : "sem indicação de DV pelo catálogo"));
         b.AppendLine("Vídeo · " + d.width + " × " + d.height + " · Janela " + d.areaW + " × " + d.areaH);
         b.AppendLine("Configuração DV · " + (d.profile > 0 ? "perfil " + d.profile + " · compat. " + d.compat + " · indicador RPU " + (d.rpu != 0 ? "presente" : "ausente") : "não identificada na leitura inicial"));

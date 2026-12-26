@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## 0.9.10 · 26 de dezembro de 2026
+
+### Legendas
+- Em Configurações → Legendas, escolha a cor, o tamanho e o peso do texto. Remova o fundo preto e ative contorno ou sombra.
+- Confira a prévia antes de abrir o vídeo. O Prisma salva as preferências automaticamente e permite restaurar o padrão.
+- A fonte das legendas agora é independente da barra de reprodução, evitando erros ao abrir vídeos.
+
 ## 0.9.9 · 26 de dezembro de 2026
 
 ### Áudio e HDMI

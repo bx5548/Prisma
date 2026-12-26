@@ -6,12 +6,14 @@
 
 <p align="center">
   Player de mídia para Windows com foco em Dolby Vision e áudio espacial.<br>
-  <strong>0.9.9 · prévia para Windows 11 x64</strong>
+  <strong>0.9.10 · prévia para Windows 11 x64</strong>
 </p>
 
 Extraia a pasta inteira em um diretório novo. Feche a versão anterior e abra Prisma.exe. Prisma.UI.exe e Prisma.Engine.dll fazem parte do aplicativo. Mantenha as DLLs na mesma pasta, inclusive libmpv-2.dll. O pacote já inclui os decodificadores do FFmpeg dentro dessa biblioteca. A versão é portátil e sem assinatura digital.
 
 ## Catálogos e legendas
+
+Em **Configurações → Legendas**, ajuste cor, tamanho, negrito, fundo, contorno e sombra. A prévia acompanha as mudanças. O Prisma salva o estilo para o próximo vídeo. Para desfazer os ajustes, escolha **Restaurar padrão**.
 
 A página do título mostra o logotipo, a imagem de fundo, o tipo, o ano, a duração, os gêneros e a nota do IMDb quando disponíveis no catálogo. Se a arte faltar, o Prisma usa o título em texto e tenta o pôster como fundo.
 

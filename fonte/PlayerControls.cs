@@ -194,6 +194,7 @@ sealed partial class Prisma
         Activated += (s,e) => { if (cinema.Visible) Reveal(); };
         Disposed += (s,e) => {
             idleTimer.Dispose();
+            captionFont?.Dispose();
             foreach (var font in playerFonts) font.Dispose();
             if (blankPointer != null) {
                 var handle = blankPointer.Handle;
@@ -203,6 +204,18 @@ sealed partial class Prisma
         };
     }
     Font[] playerFonts = new Font[0];
+    Font captionFont;
+    void UpdateCaptionFont()
+    {
+        var style = caption.Appearance.bold ? FontStyle.Bold : FontStyle.Regular;
+        float pixels = Math.Max(14, Math.Min(28, caption.Appearance.size)) * uiDpi / 72f;
+        // WinForms can keep the original Font when assigned an equal instance.
+        if (captionFont != null && captionFont.Size == pixels && captionFont.Style == style) return;
+        var old = captionFont;
+        captionFont = new Font("Segoe UI", pixels, style, GraphicsUnit.Pixel);
+        caption.Font = captionFont;
+        old?.Dispose();
+    }
     void UpdatePlayerScale()
     {
         // Rebuild from point sizes, never from the rounded size of the previous screen.
@@ -212,12 +225,12 @@ sealed partial class Prisma
         var icons = MakeFont(14, FontStyle.Regular, "Segoe MDL2 Assets");
         Font = menu.Font = MakeFont(10);
         heading.Font = MakeFont(13, FontStyle.Bold);
-        caption.Font = MakeFont(17, FontStyle.Bold);
+        UpdateCaptionFont();
         pause.Font = MakeFont(16, FontStyle.Regular, "Segoe MDL2 Assets");
         speed.Font = MakeFont(9, FontStyle.Bold);
         rewind.Font = forward.Font = MakeFont(11, FontStyle.Bold);
         foreach (var button in new[]{back,speaker,audio,subs,options,expand}) button.Font = icons;
-        playerFonts = new[]{Font,heading.Font,caption.Font,pause.Font,speed.Font,rewind.Font,icons};
+        playerFonts = new[]{Font,heading.Font,pause.Font,speed.Font,rewind.Font,icons};
         foreach (var font in old) font.Dispose();
         seek.Radius = volume.Radius = Px(7);
         caption.Padding = new Padding(Px(9),Px(3),Px(9),Px(4));
@@ -248,7 +261,7 @@ sealed partial class Prisma
         var right = new[]{expand,options,subs,audio,speed};
         for (int i=0;i<right.Length;i++)
             Place(right[i],narrow ? width/2+76-i*50 : width-62-i*50,narrow ? 141 : 87,48,48);
-        caption.MaximumSize = new Size((int)(w*.90),Math.Max(Px(60),h/3));
+        caption.Limit = new Size((int)(w*.90),Math.Max(Px(60),h/3));
         PlaceCaption();
     }
     void PlaceCaption()
