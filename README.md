@@ -1,4 +1,4 @@
-# Prisma 0.9.8 · prévia para Windows 11 x64
+# Prisma 0.9.9 · prévia para Windows 11 x64
 
 Player de mídia para Windows com foco em Dolby Vision e áudio espacial.
 
@@ -70,7 +70,7 @@ A barra de título acompanha o modo claro ou escuro escolhido para os aplicativo
 - Voltar preserva a lista de fontes, o filtro e a rolagem. Ao iniciar pelo histórico, o Prisma consulta novamente o título e recupera o episódio salvo. Arquivos sem título associado retornam à área de origem.
 - A abre as faixas de áudio. M alterna o som e as setas para cima e para baixo ajustam o volume. O botão 1× muda a velocidade. Em Mais, escolha a saída de áudio, edite os favoritos ou abra o diagnóstico.
 - A barra semitransparente e o cursor somem após 3 segundos sem interação, inclusive em pausa, em janela ou em tela cheia. Mova o mouse ou use um atalho para exibi-los novamente. O menu aberto e os controles em uso permanecem visíveis. A barra mostra a estimativa de término quando há duração conhecida. C abre as legendas online e locais em SRT ou WebVTT UTF-8.
-- O Prisma solicita 10 segundos de buffer às fontes de rede compatíveis. Ao trocar a faixa de áudio durante a reprodução, o vídeo e o som pausam por cerca de 5 segundos. Uma nova troca reinicia a contagem. Pressione Espaço para retomar antes do fim da espera. Se o vídeo já estava pausado, a troca mantém a pausa.
+- O Prisma solicita 10 segundos de buffer às fontes de rede compatíveis. Ao trocar de faixa pela rede, ele reaproveita a conexão quando possível e aguarda a nova faixa ficar pronta por até 20 segundos. Para arquivos locais, a espera é de cerca de 5 segundos. Pressione Espaço para retomar antes do fim da espera. Se o vídeo já estava pausado, a troca mantém a pausa.
 - O histórico salva periodicamente a posição. Retomada, áudio e seleção de faixas dependem do que a fonte e o Windows disponibilizam.
 
 ## Requisitos e dados

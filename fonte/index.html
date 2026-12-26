@@ -238,6 +238,14 @@
       height: 100%;
       object-fit: cover;
     }
+    .watch-progress {
+      position: absolute;
+      inset: auto 9px 8px;
+      height: 5px;
+      border-radius: 5px;
+      background: linear-gradient(to right, var(--mint) var(--watched), #ffffff45 var(--watched)), #10101bcc;
+      box-shadow: 0 0 0 1px #0005;
+    }
     .card strong {
       display: block;
       white-space: nowrap;
@@ -794,6 +802,15 @@
                   : x.releaseInfo || x.year || x.type),
           ) +
           "</small>";
+        if (sel === "#recent" && Number.isFinite(x.progress)) {
+          const percent = Math.round(100 * Math.max(0, Math.min(1, x.progress)));
+          const bar = document.createElement("span");
+          bar.className = "watch-progress";
+          bar.style.setProperty("--watched", percent + "%");
+          b.querySelector(".art").append(bar);
+          b.title += " · " + percent + "% assistido";
+          b.setAttribute("aria-label", b.title);
+        }
         let im = b.querySelector("img");
         if (im) im.onerror = () => im.remove();
         if (sel === "#results") {
@@ -957,7 +974,7 @@
     }
     async function settings() {
       let n = view(
-        '<h2>Complementos</h2><p>Instale somente serviços de confiança. Os complementos recebem suas buscas ou identificadores de títulos. As URLs ficam salvas neste PC.</p><div class="row"><input id="manifest" class="grow" placeholder="https://…/manifest.json"><button id="install">Instalar</button></div><div id="addons"></div><h2>Reprodução</h2><div class="panel"><span class="eyebrow">PRISMA 0.9.8 · WINDOWS</span><h3>Player integrado · Direct3D 11</h3><label>Modo de abertura <select id="opening"><option value="dv">Priorizar Dolby Vision</option><option value="auto">Automático do Media Foundation</option></select></label><p>Para vídeos HEVC compatíveis, o Prisma lê o cabeçalho e solicita o perfil Dolby Vision antes da reprodução. Se a abertura falhar, tenta novamente em modo automático. A preferência vale para o próximo vídeo.</p><p>Prioridade de fontes anunciadas • Dolby Vision → Dolby Vision + HDR → HDR → demais. Durante o filme, abra Mais → Diagnóstico para conferir a faixa e a resolução. O modo de saída depende dos codecs, da fonte e do monitor.</p><p>Áudio · O modo automático prioriza o áudio espacial ativo no Windows. Em Mais, escolha a saída e o modo de áudio. Para enviar a faixa à soundbar, prefira passthrough HDMI com volume do Prisma em 100% e velocidade 1×. Ajuste o volume no receptor. Pressione A para conferir a saída e escolher a faixa.</p><p>Espaço para pausar · ← e → para saltar 10 s · F11 para tela cheia em todo o Prisma · Esc para sair da tela cheia ou voltar.</p></div>',
+        '<h2>Complementos</h2><p>Instale somente serviços de confiança. Os complementos recebem suas buscas ou identificadores de títulos. As URLs ficam salvas neste PC.</p><div class="row"><input id="manifest" class="grow" placeholder="https://…/manifest.json"><button id="install">Instalar</button></div><div id="addons"></div><h2>Reprodução</h2><div class="panel"><span class="eyebrow">PRISMA 0.9.9 · WINDOWS</span><h3>Player integrado · Direct3D 11</h3><label>Modo de abertura <select id="opening"><option value="dv">Priorizar Dolby Vision</option><option value="auto">Automático do Media Foundation</option></select></label><p>Para vídeos HEVC compatíveis, o Prisma lê o cabeçalho e solicita o perfil Dolby Vision antes da reprodução. Se a abertura falhar, tenta novamente em modo automático. A preferência vale para o próximo vídeo.</p><p>Prioridade de fontes anunciadas • Dolby Vision → Dolby Vision + HDR → HDR → demais. Durante o filme, abra Mais → Diagnóstico para conferir a faixa e a resolução. O modo de saída depende dos codecs, da fonte e do monitor.</p><p>Áudio · O modo automático prioriza o áudio espacial ativo no Windows. Em Mais, escolha a saída e o modo de áudio. Para enviar a faixa à soundbar, prefira passthrough HDMI com volume do Prisma em 100% e velocidade 1×. Ajuste o volume no receptor. Pressione A para conferir a saída e escolher a faixa.</p><p>Espaço para pausar · ← e → para saltar 10 s · F11 para tela cheia em todo o Prisma · Esc para sair da tela cheia ou voltar.</p></div>',
       );
       $("#opening").value=db.automatic?"auto":"dv";
       $("#opening").onchange=e=>{db.automatic=e.target.value==="auto";save();};
@@ -1529,9 +1546,11 @@
       }
       if (data.opened) {
         if (!playing.started) {
-          db.history = [x,...db.history.filter(y=>y.id!==x.id)].slice(0,40);
+          playing.entry = {...x};
+          db.history = [playing.entry,...db.history.filter(y=>y.id!==x.id)].slice(0,40);
           playing.started = true;
         }
+        playing.entry.progress = data.progress;
         if (data.pos > 0) db.pos[x.id] = data.pos;
         else delete db.pos[x.id];
         save();

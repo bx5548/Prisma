@@ -1,0 +1,20 @@
+# Histórico de versões
+
+## 0.9.9 · 26 de dezembro de 2026
+
+### Áudio e HDMI
+
+- Corrigida a perda de som ao trocar de faixa em filmes pela rede, inclusive ao voltar à faixa inicial.
+- O Prisma reaproveita a conexão quando possível e espera até 20 segundos pela nova faixa antes de retomar o vídeo. Se a reprodução já estava pausada, ela permanece assim.
+- Uma falha de passthrough em uma faixa não impede que o Prisma tente novamente ao escolher outra. A recuperação de uma saída ocupada continua usando PCM compartilhado.
+- A sincronização agora aguarda a conclusão da busca de áudio para evitar buscas repetidas durante o carregamento.
+
+### Reprodução e interface
+
+- Se o Media Foundation retornar `C00D36E6`, o Prisma tenta abrir o vídeo e o áudio com libmpv. Esse modo de compatibilidade usa PCM.
+- Os títulos recentes mostram uma barra de progresso e o percentual assistido ao passar o mouse sobre a capa.
+
+### Verificação
+
+- Troca de faixas por HDMI na Samsung HW-Q990F, na sequência DTS-HD MA → Dolby Digital Plus → Dolby Digital → DTS-HD MA, com som e identificação dos formatos no visor.
+- Testes de troca rápida, seleção durante a pausa e navegação pela linha do tempo com atraso de rede simulado.

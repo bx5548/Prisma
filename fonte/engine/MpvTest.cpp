@@ -40,6 +40,20 @@ int main() {
     assert(player.wantedId() == 4);
     player.primed = true;
     assert(player.seek(20) && !player.primed && player.seek(8) && player.pendingSeek && player.position == 8);
+    // Neither an unfinished load nor a restart from the previous track
+    // may release the video clock while the new format is being negotiated.
+    assert(!player.switchTrack(4, 3, 8));
+    player.loaded = true;
+    player.playbackRestarted();
+    assert(!player.primed);
+    player.pendingSeek = false;
+    ++player.seekSerial;
+    player.playbackRestarted();
+    assert(!player.primed);
+    player.acknowledgedSeek = player.seekSerial;
+    player.playbackRestarted();
+    assert(player.primed);
+    player.loaded = false;
     player.tracks.clear();
     assert(player.wantedId() == 0);
     assert(player.api.ready);

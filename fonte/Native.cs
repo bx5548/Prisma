@@ -297,7 +297,7 @@ sealed partial class Prisma : Form
     {
         var d = current.data;
         var b = new System.Text.StringBuilder();
-        b.AppendLine("Prisma 0.9.8 · Media Foundation / Direct3D 11 / DirectComposition");
+        b.AppendLine("Prisma 0.9.9 · Media Foundation / Direct3D 11 / DirectComposition");
         b.AppendLine("Fonte · " + (announcedDV ? (announcedHDR ? "DV + HDR anunciados" : "DV anunciado") : "sem indicação de DV pelo catálogo"));
         b.AppendLine("Vídeo · " + d.width + " × " + d.height + " · Janela " + d.areaW + " × " + d.areaH);
         b.AppendLine("Configuração DV · " + (d.profile > 0 ? "perfil " + d.profile + " · compat. " + d.compat + " · indicador RPU " + (d.rpu != 0 ? "presente" : "ausente") : "não identificada na leitura inicial"));
@@ -423,7 +423,10 @@ sealed partial class Prisma : Form
     {
         if (web.CoreWebView2 == null || IsDisposed || token == 0) return;
         int pos = opened && !ended ? (int)current.data.position : 0;
-        web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { token, opened, done, pos, codec, error }));
+        double? progress = ended ? 1.0 : current.data.duration > 0
+            ? Math.Min(1.0, current.data.position / current.data.duration)
+            : (double?)null;
+        web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { token, opened, done, pos, progress, codec, error }));
     }
     void CloseVideo(string error)
     {

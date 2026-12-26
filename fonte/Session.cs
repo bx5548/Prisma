@@ -62,6 +62,7 @@ internal sealed class Session
         {
             // Preserve spaces and non-ASCII characters for both media engines.
             if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.IsFile) url = uri.LocalPath;
+            bool useMpv = false;
             for (int pass = automatic ? 1 : 0; pass < 2 && !closed; pass++)
             {
                 IntPtr p = IntPtr.Zero; int hr = 0;
@@ -69,7 +70,7 @@ internal sealed class Session
                 try
                 {
                     int options = pass | (pcmOnly ? 2 : 0) | (sharedOnly ? 4 : 0) | ((selectedTrack + 1) << 8);
-                    hr = PR_Open(out p, hwnd, url, start, volume, options);
+                    hr = PR_Open(out p, hwnd, url, start, volume, useMpv ? 8 : options);
                     if (hr >= 0) hr = PR_AudioPreferences(p, mode, deviceId);
                     int cycle = 0;
 
@@ -156,6 +157,20 @@ internal sealed class Session
                 finally { if (p != IntPtr.Zero) PR_Close(p); }
                 if (closed) return;
                 uint code = unchecked((uint)hr);
+                if (useMpv)
+                {
+                    latest = new Frame { failure = "libmpv · " + hr.ToString("X8") + " · Media Foundation C00D36E6" };
+                    return;
+                }
+                if (code == 0xC00D36E6)
+                {
+                    useMpv = true;
+                    fallback = "Abrindo com libmpv…";
+                    latest = new Frame { fallback = fallback };
+                    fallback = "";
+                    pass--;
+                    continue;
+                }
                 bool busy = code == 0xC00D4E85 || code == 0x8889000A;
                 if (busy || code == 0xC00D4E86 || code == 0x88890004 || code == 0xC00D4E84)
                 {

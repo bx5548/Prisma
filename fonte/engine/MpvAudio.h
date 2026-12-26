@@ -246,6 +246,26 @@ struct MpvAudio {
             return false;
         return integer("aid") == wanted;
     }
+    // Reuse the open demuxer. The audio device may still need to change
+    // carrier (for example DTS-HD -> AC-3), so invalidate its old status.
+    bool switchTrack(int aid, uint64_t number, double target) {
+        if (!loaded || done || !pause(true))
+            return false;
+        requestedAid = aid;
+        sourceNumber = number;
+        const int wanted = wantedId();
+        if (!ensureTrack(wanted))
+            return false;
+        selected = wanted;
+        ready = encoded = false;
+        status.clear();
+        detail.clear();
+        return seek(target);
+    }
+    void playbackRestarted() {
+        primed = loaded && !pendingSeek && acknowledgedSeek == seekSerial;
+        checkStateAt = 0;
+    }
     void readTracks() {
         tracks.clear();
         int count = int(std::min<int64_t>(integer("track-list/count"), 512));
@@ -277,10 +297,8 @@ struct MpvAudio {
                 return E_FAIL;
             if (ev->event_id == MPV_EVENT_COMMAND_REPLY && ev->reply_userdata == seekSerial)
                 acknowledgedSeek = seekSerial;
-            if (ev->event_id == MPV_EVENT_PLAYBACK_RESTART) {
-                primed = loaded && !pendingSeek && acknowledgedSeek == seekSerial;
-                checkStateAt = 0;
-            }
+            if (ev->event_id == MPV_EVENT_PLAYBACK_RESTART)
+                playbackRestarted();
             if (ev->event_id == MPV_EVENT_END_FILE) {
                 auto *end = static_cast<mpv_event_end_file *>(ev->data);
                 if (!end || end->reason != MPV_END_FILE_REASON_EOF)
@@ -323,7 +341,7 @@ struct MpvAudio {
         if (driver == "null")
             return AUDCLNT_E_DEVICE_INVALIDATED;
         double pts = 0;
-        if (driver == "wasapi" && api.get_property(handle, "audio-pts", MPV_FORMAT_DOUBLE, &pts) >= 0 &&
+        if (primed && driver == "wasapi" && api.get_property(handle, "audio-pts", MPV_FORMAT_DOUBLE, &pts) >= 0 &&
             std::isfinite(pts)) {
             if (!ready) {
                 auto fmt = get("audio-out-params/format");

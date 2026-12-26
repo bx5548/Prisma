@@ -248,8 +248,10 @@ struct Track {
 };
 
 struct Player {
+    mpv_handle *videoPlayer = nullptr;
     ComPtr<IPropertyStore> networkConfig;
     bool remote = false;
+    static constexpr ULONGLONG audioBufferLimit = 20000;
     ULONGLONG audioResumeAt = 0;
     bool bufferingAudio = false;
     sound::AudioTrust audioTrust;
@@ -280,6 +282,7 @@ struct Player {
     bool stereoRetry = false;
     std::unique_ptr<sound::DecodedOutput> decoded;
     bool preferHDMI = false, sharedOnly = false, multichannelPCM = false;
+    bool trackFallback = false;
     wstring savedEndpoint, pcmReason;
     int restoreTrack = -1;
     DWORD width = 0, height = 0;
@@ -302,6 +305,8 @@ struct Player {
     unsigned audioCount = 0;
     std::vector<sound::Endpoint> devices;
     ~Player() {
+        if (videoPlayer)
+            sound::MpvApi::api().terminate_destroy(videoPlayer);
         decoded.reset();
         networkConfig.Reset();
         mpv.reset();
@@ -927,7 +932,7 @@ struct Player {
             pcmReason = L"Passthrough requer volume do Prisma em 100%";
         else if (speed != 1)
             pcmReason = L"Passthrough requer velocidade 1×";
-        else if (sharedOnly)
+        else if (sharedOnly || trackFallback)
             pcmReason = L"Não foi possível iniciar a saída exclusiva";
         else if (preferHDMI || !sound::routes(devices, ep, src.codec, src.channels, src.rate).empty())
             return true;
@@ -944,12 +949,12 @@ struct Player {
         if (!engine->IsPaused())
             CHECK(engine->Pause());
         bufferingAudio = true;
-        audioResumeAt = GetTickCount64() + 12000;
+        audioResumeAt = GetTickCount64() + audioBufferLimit;
         return S_OK;
     }
     bool audioBuffered() const {
         if (mpv)
-            return mpv->primed && mpv->get("seeking") != "yes";
+            return mpv->primed && mpv->get("seeking") != "yes" && mpv->get("paused-for-cache") != "yes";
         if (decoded)
             return decoded->prepared;
         return true;
@@ -983,7 +988,7 @@ struct Player {
             auto why = mpv->detail.empty() ? L"libmpv indisponível" : mpv->detail;
             mpv.reset();
             if (bitstream) {
-                sharedOnly = true;
+                trackFallback = true;
                 return route(target);
             }
             if (!haveAudio) {
@@ -1000,6 +1005,7 @@ struct Player {
         const bool hold = engine->IsPaused() || engine->IsSeeking() ||
                           engine->GetReadyState() < MF_MEDIA_ENGINE_READY_HAVE_FUTURE_DATA;
         bool loaded = mpv->loaded;
+        const auto previousSeek = mpv->seekSerial;
         HRESULT hr = mpv->tick(engine->GetCurrentTime(), hold, engine->GetDuration());
         if (!loaded && mpv->loaded)
             syncAudioTracks();
@@ -1008,7 +1014,7 @@ struct Player {
             mpv.reset();
             if (retry) {
                 // Clear audio-spdif by rebuilding in shared mode once.
-                sharedOnly = true;
+                trackFallback = true;
                 return route(engine->GetCurrentTime());
             }
             if (!haveAudio) {
@@ -1045,6 +1051,10 @@ struct Player {
             swprintf(reason, 96, L"Falha libmpv · %08X", unsigned(hr));
             return shared(engine->GetCurrentTime(), reason);
         }
+        // A clock correction can also incur a network round trip. Otherwise
+        // the video keeps moving and every completed seek is already late.
+        if (remote && !hold && previousSeek != mpv->seekSerial)
+            CHECK(bufferAudio());
         if (mpv->ready) {
             mode = mpv->status;
             detail = mpv->detail;
@@ -1069,20 +1079,31 @@ struct Player {
         rejectedTracks.clear();
         if (t.selected && sameAudio(t, requested) && (mpv || decoded || actual))
             return S_OK;
-        // Keep the playback thread responsive. Only resume a pause we own.
-        // A second switch replaces the old deadline instead of stacking timers.
+        // A manual pause belongs to the user. For remote media use the same
+        // readiness gate as initial playback instead of a fixed five seconds.
         const bool resume = audioResumeAt || (started && !engine->IsPaused());
         if (resume) {
-            bufferingAudio = false;
+            bufferingAudio = remote;
             if (!engine->IsPaused())
                 CHECK(engine->Pause());
-            audioResumeAt = GetTickCount64() + 5000;
+            audioResumeAt = GetTickCount64() + (remote ? audioBufferLimit : 5000);
         }
+        const bool reuse = remote && mpv && mpv->ready && !stereoRetry;
+        // A failed carrier belongs to the previous track. Keep device-wide
+        // recovery (sharedOnly) separate from per-track PCM fallback.
+        trackFallback = false;
         requested = t;
         stereoRetry = false;
         haveAudio = true;
-        HRESULT hr = route(engine->GetCurrentTime());
+        const double targetTime = engine->GetCurrentTime();
         events->dirty = true;
+        if (reuse && mpv->exclusive == wantBitstream() &&
+            mpv->switchTrack(audioId(requested), requested.source.number, targetTime)) {
+            mode = L"Preparando faixa de áudio";
+            detail.clear();
+            return S_OK;
+        }
+        HRESULT hr = route(targetTime);
         if (FAILED(hr) && resume)
             audioResumeAt = GetTickCount64();
         return hr;
@@ -1093,6 +1114,7 @@ struct Player {
         manual = i;
         savedEndpoint = devices[i].id;
         stereoRetry = false;
+        trackFallback = false;
         sharedOnly = false;
         return route(engine->GetCurrentTime());
     }
@@ -1177,6 +1199,7 @@ struct Player {
                     return S_OK;
                 }
                 sharedOnly = false;
+                trackFallback = false;
                 stereoRetry = false;
                 return route(engine->GetCurrentTime());
             }
@@ -1269,6 +1292,7 @@ struct Snapshot {
         audio, sample;
 };
 static_assert(sizeof(Snapshot) == 80, "Snapshot layout");
+#include "MpvVideo.h"
 API HRESULT PR_Open(void **result, HWND win, LPCWSTR url, double start, double volume, int automatic) {
     *result = nullptr;
     try {
@@ -1276,7 +1300,11 @@ API HRESULT PR_Open(void **result, HWND win, LPCWSTR url, double start, double v
         p->forcePCM = (automatic & 2) != 0;
         p->sharedOnly = (automatic & 4) != 0;
         p->restoreTrack = (automatic >> 8) - 1;
-        CHECK(p->open(win, url, start, volume, (automatic & 1) != 0));
+        if (automatic & 8) {
+            CHECK(openVideo(*p, win, url, start, volume));
+        } else {
+            CHECK(p->open(win, url, start, volume, (automatic & 1) != 0));
+        }
         *result = p.release();
         return S_OK;
     } catch (...) {
@@ -1290,6 +1318,12 @@ API HRESULT PR_AudioPreferences(Player *p, int mode, LPCWSTR endpoint) {
     try {
         p->setMode(mode);
         p->savedEndpoint = endpoint ? endpoint : L"";
+        if (p->videoPlayer) {
+            videoCommand(*p, 7, mode);
+            for (size_t i = 1; i < p->devices.size(); ++i)
+                if (p->devices[i].id == p->savedEndpoint)
+                    return videoCommand(*p, 6, double(i));
+        }
         return S_OK;
     } catch (...) {
         return E_OUTOFMEMORY;
@@ -1303,6 +1337,8 @@ API int PR_AudioHoldSeconds(Player *p) {
 }
 API HRESULT PR_Poll(Player *p, Snapshot *s) {
     try {
+        if (p->videoPlayer)
+            return pollVideo(*p, *s);
         HRESULT hr = p->poll();
         if (hr != S_OK)
             return hr;
@@ -1351,6 +1387,10 @@ API int PR_Label(Player *p, int index, int device, wchar_t *text, int size) {
     return t.kind + (t.selected ? 16 : 0);
 }
 API HRESULT PR_Command(Player *p, int op, double value) {
+    if (p->videoPlayer) {
+        try { return videoCommand(*p, op, value); }
+        catch (...) { return E_FAIL; }
+    }
     auto e = p->engine.Get();
     if (!std::isfinite(value) || value < 0 || value > INT_MAX)
         return E_INVALIDARG;
@@ -1404,6 +1444,7 @@ API HRESULT PR_Command(Player *p, int op, double value) {
                 return E_INVALIDARG;
             p->setMode(int(value));
             p->stereoRetry = false;
+            p->trackFallback = false;
             p->sharedOnly = false;
             return p->route(e->GetCurrentTime());
         }
