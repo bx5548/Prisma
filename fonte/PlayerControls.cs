@@ -204,6 +204,7 @@ sealed partial class Prisma
         };
     }
     Font[] playerFonts = new Font[0];
+    int playerFontDpi;
     Font captionFont;
     void UpdateCaptionFont()
     {
@@ -218,6 +219,10 @@ sealed partial class Prisma
     }
     void UpdatePlayerScale()
     {
+        // Changing window bounds can trigger a nested DPI notification.
+        // Reassigning equal fonts would leave controls holding disposed objects.
+        if (playerFontDpi == uiDpi) return;
+        playerFontDpi = uiDpi;
         // Rebuild from point sizes, never from the rounded size of the previous screen.
         Font MakeFont(int points, FontStyle style = FontStyle.Regular, string family = "Segoe UI")
             => new Font(family, points * uiDpi / 72f, style, GraphicsUnit.Pixel);

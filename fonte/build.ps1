@@ -25,7 +25,7 @@ try {
     } finally { $env:Path = $oldPath }
     if (Test-Path -LiteralPath '../libmpv-2.dll') { Copy-Item -LiteralPath '../libmpv-2.dll' -Destination . }
     if (!(Test-Path -LiteralPath 'libmpv-2.dll')) { throw 'Coloque a biblioteca libmpv-2.dll x64 do pacote ao lado de build.ps1.' }
-    & $cxx -std=c++17 -O2 -Wall -Wextra -static -shared -s -o Prisma.Engine.dll engine/Engine.cpp "$work/rust/$triple/release/libprisma_truehd.a" -lntdll -luserenv -lws2_32 -ldbghelp -lsynchronization -lbcrypt -lcrypt32 -lmfplat -lmf -lmfuuid -lmfreadwrite -ld3d11 -ldcomp -ldxgi -luuid -lole32 -loleaut32 -lpropsys -luser32 -lshlwapi
+    & $cxx -std=c++17 -O2 -Wall -Wextra -static -shared -s -o Prisma.Engine.dll engine/Engine.cpp "$work/rust/$triple/release/libprisma_truehd.a" -lwinhttp -lntdll -luserenv -lws2_32 -ldbghelp -lsynchronization -lbcrypt -lcrypt32 -lmfplat -lmf -lmfuuid -lmfreadwrite -ld3d11 -ldcomp -ldxgi -luuid -lole32 -loleaut32 -lpropsys -luser32 -lshlwapi
     if ($LASTEXITCODE) {throw 'Erro ao compilar o motor.'}
     & $cxx -std=c++17 -static -o "$work/VisionTest.exe" engine/VisionTest.cpp
     if ($LASTEXITCODE) {throw 'Erro ao compilar o teste.'}

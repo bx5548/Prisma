@@ -6,14 +6,37 @@ static HRESULT openVideo(Player &p, HWND win, LPCWSTR url, double start, double 
         return E_FAIL;
     auto h = p.videoPlayer;
     p.hwnd = win;
+    p.gain = volume;
+    p.urlPath = url;
     CHECK(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
     p.com = true;
+    if (RangeStream::local(url) && SUCCEEDED(MFStartup(MF_VERSION))) {
+        p.mf = true;
+        ComPtr<RangeStream> view;
+        view.Attach(new RangeStream);
+        ComPtr<IMFByteStream> stream;
+        if (SUCCEEDED(view->init(url)) && SUCCEEDED(MFCreateMFByteStreamOnStream(view.Get(), &stream)))
+            probeAudio(stream.Get(), p.mkvAudio);
+    }
     p.devices = sound::endpoints();
     auto option = [&](const char *key, std::string value) {
         return api.set_option_string(h, key, value.c_str()) >= 0;
     };
+    if (!p.mkvAudio.empty()) {
+        // Use the same policy as Player::poll. Do not let mpv's language
+        // preference silently select another track on a compatibility retry.
+        int aid = 1;
+        if (std::count_if(p.mkvAudio.begin(), p.mkvAudio.end(), [](auto &t) { return t.primary; }) == 1)
+            for (size_t i = 0; i < p.mkvAudio.size(); ++i)
+                if (p.mkvAudio[i].primary) aid = int(i + 1);
+        if (p.restoreTrack >= 0 && size_t(p.restoreTrack) < p.mkvAudio.size())
+            aid = p.restoreTrack + 1;
+        if (!option("aid", std::to_string(aid))) return E_FAIL;
+    }
     if (!option("wid", std::to_string(reinterpret_cast<uintptr_t>(win))) ||
         !option("config", "no") || !option("load-scripts", "no") ||
+        !option("ao", "wasapi") || !option("access-references", "no") ||
+        !option("audio-file-auto", "no") || !option("ytdl", "no") ||
         !option("input-default-bindings", "no") || !option("osc", "no") ||
         !option("sub-auto", "no") || !option("sid", "no") ||
         !option("hwdec", "auto-safe") || !option("keep-open", "yes") ||
@@ -28,16 +51,57 @@ static HRESULT openVideo(Player &p, HWND win, LPCWSTR url, double start, double 
     }
     if (api.initialize(h) < 0)
         return E_FAIL;
-    auto source = sound::utf8(url);
-    const char *args[] = {"loadfile", source.c_str(), "replace", nullptr};
-    p.begin = GetTickCount64();
-    p.mode = L"libmpv · PCM";
-    return api.command_async(h, 1, args) < 0 ? E_FAIL : S_OK;
+    p.mode = L"Preparando áudio · libmpv";
+    return S_OK;
+}
+
+static HRESULT videoAudio(Player &p) {
+    auto set = [&](const char *name, const std::string &v) {
+        return sound::MpvApi::api().set_property_string(p.videoPlayer, name, v.c_str()) < 0 ? E_FAIL : S_OK;
+    };
+    int ep = p.defaultDevice();
+    if (!p.begin && ep && !p.mkvAudio.empty() && p.devices[ep].display && sound::occupied(p.devices[ep]))
+        return AUDCLNT_E_DEVICE_IN_USE;
+    std::string formats;
+    p.pcmReason.clear();
+    if (p.wantsHDMI(ep)) {
+        if (p.sharedOnly)
+            p.pcmReason = L"Saída exclusiva indisponível";
+        else if (p.gain != 1)
+            p.pcmReason = L"Passthrough requer volume do Prisma em 100%";
+        else if (p.speed != 1)
+            p.pcmReason = L"Passthrough requer velocidade 1×";
+        else {
+            auto add = [&](sound::Codec codec, const char *name) {
+                if (p.preferHDMI || !sound::routes(p.devices, ep, codec, 0, 48000).empty()) {
+                    if (!formats.empty()) formats += ',';
+                    formats += name;
+                }
+            };
+            add(sound::Codec::ac3, "ac3");
+            add(sound::Codec::eac3, "eac3");
+            add(sound::Codec::truehd, "truehd");
+            add(sound::Codec::dts, "dts");
+            add(sound::Codec::hd, "dts-hd");
+        }
+    }
+    CHECK(set("audio-device", p.manual ? "wasapi/" + sound::wasapiID(p.devices[ep].id) : "auto"));
+    CHECK(set("audio-channels", p.forcePCM ? "stereo" : "auto-safe"));
+    CHECK(set("audio-spdif", formats));
+    p.actual = ep;
+    return S_OK;
 }
 
 static HRESULT pollVideo(Player &p, Snapshot &s) {
     const auto &api = sound::MpvApi::api();
     auto h = p.videoPlayer;
+    // Apply the user's device and mode before opening the first audio track.
+    if (!p.begin) {
+        auto source = sound::utf8(p.urlPath);
+        const char *args[] = {"loadfile", source.c_str(), "replace", nullptr};
+        p.begin = GetTickCount64();
+        if (api.command_async(h, 1, args) < 0) return E_FAIL;
+    }
     for (;;) {
         auto ev = api.wait_event(h, 0);
         if (!ev || ev->event_id == MPV_EVENT_NONE)
@@ -75,24 +139,33 @@ static HRESULT pollVideo(Player &p, Snapshot &s) {
     s.paused = flag("pause");
     s.ended = flag("eof-reached");
     s.waiting = flag("paused-for-cache");
+    auto read = [&](std::string key) {
+        char *v = api.get_property_string(h, key.c_str());
+        if (!v) return std::string();
+        std::string result(v);
+        api.free(v);
+        return result;
+    };
+    auto format = read("audio-out-params/format");
+    if (!format.empty()) {
+        p.mode = format.find("spdif") != std::string::npos ? L"Passthrough HDMI · libmpv" : L"PCM · libmpv";
+        p.detail = sound::wide(read("current-ao") + " · " + format);
+    }
     if (p.tracks.empty()) {
-        auto read = [&](std::string key) {
-            char *v = api.get_property_string(h, key.c_str());
-            if (!v) return wstring();
-            auto result = sound::wide(v);
-            api.free(v);
-            return result;
-        };
         int count = int(number("track-list/count"));
         for (int i = 0; i < count; ++i) {
             auto key = "track-list/" + std::to_string(i) + "/";
             auto type = read(key + "type");
-            if (type != L"audio" && type != L"video") continue;
+            if (type != "audio" && type != "video") continue;
             Track t;
-            t.kind = type == L"audio" ? 2 : 1;
+            t.kind = type == "audio" ? 2 : 1;
             t.aid = int(number((key + "id").c_str()));
-            t.name = read(key + "codec") + L" " + read(key + "lang") + L" " + read(key + "title");
-            p.tracks.push_back(t);
+            if (t.kind == 2)
+                t = p.mpvTrack({t.aid, int64_t(number((key + "src-id").c_str())), read(key + "codec"),
+                                read(key + "lang"), read(key + "codec-profile")});
+            else
+                t.name = sound::wide(read(key + "codec") + " " + read(key + "title"));
+            p.addTrack(std::move(t));
         }
     }
     int aid = int(number("aid")), vid = int(number("vid"));
@@ -112,14 +185,23 @@ static HRESULT videoCommand(Player &p, int op, double value) {
         return api.set_property_string(h, name, v.c_str()) < 0 ? E_FAIL : S_OK;
     };
     switch (op) {
+    case 8: return set("pause", "yes");
     case 1: {
         int paused = 0;
         if (api.get_property(h, "pause", MPV_FORMAT_FLAG, &paused) < 0) return E_FAIL;
         return set("pause", paused ? "no" : "yes");
     }
     case 2: return set("time-pos", std::to_string(value));
-    case 3: return set("volume", std::to_string(100 * std::cbrt(value)));
-    case 4: return set("speed", std::to_string(value));
+    case 3:
+    case 4: {
+        double &setting = op == 3 ? p.gain : p.speed;
+        if ((op == 3 && value > 1) || (op == 4 && !value)) return E_INVALIDARG;
+        bool boundary = (setting == 1) != (value == 1);
+        setting = value;
+        if (boundary) CHECK(videoAudio(p));
+        return op == 3 ? set("volume", std::to_string(100 * std::cbrt(value)))
+                       : set("speed", std::to_string(value));
+    }
     case 5:
         if (size_t(value) < p.tracks.size()) {
             auto &t = p.tracks[size_t(value)];
@@ -128,16 +210,12 @@ static HRESULT videoCommand(Player &p, int op, double value) {
         break;
     case 6:
         if (size_t(value) >= p.devices.size()) return E_INVALIDARG;
-        CHECK(set("audio-device", value == 0 ? "auto" : "wasapi/" + sound::utf8(p.devices[int(value)].id)));
         p.manual = int(value);
-        p.actual = p.defaultDevice();
-        return S_OK;
+        return videoAudio(p);
     case 7:
         if (value > 4) return E_INVALIDARG;
-        CHECK(set("audio-channels", value == 1 ? "stereo" : "auto-safe"));
         p.setMode(int(value));
-        p.pcmReason = value == 2 || value == 3 ? L"Modo de compatibilidade · PCM" : L"";
-        return S_OK;
+        return videoAudio(p);
     }
     return E_INVALIDARG;
 }

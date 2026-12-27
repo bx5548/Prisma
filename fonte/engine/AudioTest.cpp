@@ -12,6 +12,23 @@ static void check(const Packer &p, unsigned pc, unsigned pd, size_t size) {
     assert(b.size() == size && le(b, 0) == 0xf872 && le(b, 2) == 0x4e1f && le(b, 4) == pc && le(b, 6) == pd);
 }
 int main() {
+    // Same MKV header over a bounded byte stream and over a chunked GET.
+    // An unknown HTTP length must not hide track numbers or languages.
+    Bytes header = {0x1a,0x45,0xdf,0xa3,0x80, 0x18,0x53,0x80,0x67,0xff,
+                    0x16,0x54,0xae,0x6b,0x99, 0xae,0x97,
+                    0xd7,0x81,3, 0x83,0x81,2, 0x86,0x88,'A','_','T','R','U','E','H','D',
+                    0x22,0xb5,0x9c,0x83,'e','n','g', 0x1f,0x43,0xb6,0x75,0xff};
+    header.resize(128);
+    for (uint64_t length : {uint64_t(header.size()), uint64_t(INT64_MAX)}) {
+        mkv::File file([&](uint64_t offset, uint8_t *dest, size_t count) {
+            if (offset > header.size() || count > header.size() - offset) return false;
+            memcpy(dest, header.data() + offset, count);
+            return true;
+        }, length);
+        assert(file.open() && file.audio.size() == 1);
+        assert(file.audio[0].number == 3 && file.audio[0].language == "eng");
+        assert(file.audio[0].codec == Codec::truehd);
+    }
     Bytes ac(128);
     ac[0] = 11;
     ac[1] = 119;

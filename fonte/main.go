@@ -59,6 +59,7 @@ func main() {
 	host := l.Addr().String()
 	prefix := "/" + key() + "/"
 	base := "http://" + host
+	media := &mediaSessions{}
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != host || !strings.HasPrefix(r.URL.Path, prefix) || (r.Header.Get("Origin") != "" && r.Header.Get("Origin") != base) {
 			http.NotFound(w, r)
@@ -69,6 +70,10 @@ func main() {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data:; media-src 'self' https: blob:; connect-src 'self' https:; base-uri 'none'; object-src 'none'")
 		op := strings.TrimPrefix(r.URL.Path, prefix)
+		if strings.HasPrefix(op, "media/") {
+			media.serve(strings.TrimPrefix(op, "media/"), w, r)
+			return
+		}
 		if op == "" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			io.WriteString(w, page)

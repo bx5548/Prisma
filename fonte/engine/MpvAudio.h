@@ -63,6 +63,13 @@ struct MpvApi {
         return instance;
     }
 };
+inline std::string wasapiID(const std::wstring &id) {
+    auto device = utf8(id);
+    const std::string prefix = "{0.0.0.00000000}.";
+    if (device.rfind(prefix, 0) == 0)
+        device.erase(0, prefix.size());
+    return device;
+}
 struct MpvTrack {
     int id;
     int64_t number;
@@ -77,6 +84,8 @@ struct MpvAudio {
     bool exclusive = false, loaded = false, paused = true, ready = false, encoded = false, done = false;
     int selected = 0, requestedAid = 0;
     bool single = false, pendingSeek = false, primed = false;
+    bool sequential = false;
+    ULONGLONG switchingUntil = 0;
     uint64_t seekSerial = 1, acknowledgedSeek = 1;
     ULONGLONG checkStateAt = 0;
     uint64_t sourceNumber = 0;
@@ -142,7 +151,7 @@ struct MpvAudio {
     }
     bool open(const std::wstring &url, const Endpoint &ep, int aid, double target, double gain, double speed,
               bool bitstream, bool stereo, uint64_t number = 0, bool onlyTrack = false,
-              const std::wstring &tlsRoots = {}) {
+              const std::wstring &tlsRoots = {}, bool streaming = false) {
         sourceNumber = number;
         requestedAid = aid;
         single = onlyTrack;
@@ -159,10 +168,7 @@ struct MpvAudio {
                 return false;
             file = path;
         }
-        std::string device = utf8(ep.id);
-        const std::string prefix = "{0.0.0.00000000}.";
-        if (device.rfind(prefix, 0) == 0)
-            device.erase(0, prefix.size());
+        std::string device = wasapiID(ep.id);
         exclusive = bitstream;
         position = target;
         baseSpeed = clockSpeed = speed;
@@ -192,6 +198,17 @@ struct MpvAudio {
                 detail = L"Opção libmpv indisponível · " + wide(k);
                 return false;
             }
+        }
+        if (streaming) {
+            // When a server ignores Range we cannot rewind the next track
+            // to the video clock. Keep the demuxer close to that clock.
+            option("cache", "no");
+            option("demuxer-readahead-secs", "0");
+            option("audio-buffer", "0.08");
+        } else if (url.rfind(L"http://127.0.0.1:", 0) == 0 && url.find(L"/media/") != std::wstring::npos) {
+            // Bound audio read-ahead so it stays within the shared video window.
+            option("cache-secs", "5");
+            option("demuxer-readahead-secs", "5");
         }
         if (!device.empty() && !option("audio-device", "wasapi/" + device))
             return false;
@@ -257,9 +274,22 @@ struct MpvAudio {
         if (!ensureTrack(wanted))
             return false;
         selected = wanted;
+        return resumeTrack(target);
+    }
+    bool resumeTrack(double target) {
         ready = encoded = false;
         status.clear();
         detail.clear();
+        if (sequential) {
+            // Changing aid is sufficient on a linear stream. A seek command
+            // would never receive a corresponding PLAYBACK_RESTART here.
+            previous = -1;
+            position = target;
+            progress = GetTickCount64();
+            switchingUntil = progress + 160;
+            checkStateAt = 0;
+            return true;
+        }
         return seek(target);
     }
     void playbackRestarted() {
@@ -313,8 +343,11 @@ struct MpvAudio {
                     return MF_E_INVALIDMEDIATYPE;
                 selected = wanted;
                 loaded = true;
+                sequential = get("seekable") == "no";
                 const double desired = pendingSeek || hold ? position : video;
-                if ((pendingSeek || std::abs(desired - position) > .12) && !seek(desired))
+                if (sequential)
+                    pendingSeek = false;
+                else if ((pendingSeek || std::abs(desired - position) > .12) && !seek(desired))
                     return E_FAIL;
             }
         }
@@ -333,10 +366,15 @@ struct MpvAudio {
                 return MF_E_END_OF_STREAM;
             return S_OK;
         }
-        if (!pause(hold))
+        // A new track may already be a few packets ahead. Let the picture
+        // catch up without seeking or time-stretching compressed audio.
+        bool ahead = sequential && previous > video + .10;
+        if (!pause(hold || ahead))
             return E_FAIL;
-        if (hold)
+        if (hold || ahead)
             progress = now;
+        if (now < switchingUntil)
+            return S_OK;
         auto driver = get("current-ao");
         if (driver == "null")
             return AUDCLNT_E_DEVICE_INVALIDATED;
@@ -385,7 +423,7 @@ struct MpvAudio {
             if (!hold && now > lastSeek + 900 && now > lastTune + 250 && get("seeking") != "yes") {
                 double drift = pts - video;
                 lastTune = now;
-                if (std::abs(drift) > .20) {
+                if (!sequential && std::abs(drift) > .20) {
                     if (!seek(video, true))
                         return E_FAIL;
                 } else if (!exclusive) {

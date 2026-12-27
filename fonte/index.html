@@ -983,7 +983,7 @@
       ).filter(Boolean);
     }
 
-    const captionDefaults = { size:17, color:"#ffffff", background:true, outline:false, shadow:false, bold:true };
+    const captionDefaults = { size:17, color:"#ffffff", background:true, outline:false, shadow:false, bold:true, hdrNits:400 };
     function captionSettings() {
       $("#opening").closest(".panel").insertAdjacentHTML("afterend", `
         <h2>Legendas</h2>
@@ -994,12 +994,14 @@
           <div style="display:flex;flex-wrap:wrap;gap:16px;margin:20px 0">
             <label>Cor do texto<input type="color" name="color" style="display:block;width:90px;height:44px;padding:4px;margin-top:6px;cursor:pointer"></label>
             <label>Tamanho<select name="size"><option value="14">Pequeno</option><option value="17">Médio</option><option value="22">Grande</option><option value="28">Muito grande</option></select></label>
+            <label>Brilho HDR<select name="hdrNits"><option value="0">Desativado (SDR)</option><option value="203">203 nits</option><option value="400">400 nits</option><option value="600">600 nits</option><option value="800">800 nits</option><option value="1000">1.000 nits</option></select></label>
             <label>Fundo<select name="background"><option value="true">Preto</option><option value="false">Sem fundo</option></select></label>
             <label>Contorno<select name="outline"><option value="false">Sem contorno</option><option value="true">Preto</option></select></label>
             <label>Sombra<select name="shadow"><option value="false">Sem sombra</option><option value="true">Preta</option></select></label>
             <label>Peso<select name="bold"><option value="true">Negrito</option><option value="false">Normal</option></select></label>
           </div>
           <button id="resetCaption">Restaurar padrão</button>
+          <p>Com o HDR ativo no Windows, o brilho define o branco das legendas em todos os vídeos, até o limite informado pela tela. A prévia é SDR. Para cenas claras, use também o contorno preto.</p>
           <p>As alterações são salvas automaticamente e valem para o próximo vídeo.</p>
         </div>`);
       const panel = $("#captionSettings");
@@ -1026,7 +1028,7 @@
     }
     async function settings() {
       let n = view(
-        '<h2>Complementos</h2><p>Instale somente serviços de confiança. Os complementos recebem suas buscas ou identificadores de títulos. As URLs ficam salvas neste PC.</p><div class="row"><input id="manifest" class="grow" placeholder="https://…/manifest.json"><button id="install">Instalar</button></div><div id="addons"></div><h2>Reprodução</h2><div class="panel"><span class="eyebrow">PRISMA 0.9.11 · WINDOWS</span><h3>Player integrado · Direct3D 11</h3><label>Modo de abertura <select id="opening"><option value="dv">Priorizar Dolby Vision</option><option value="auto">Automático do Media Foundation</option></select></label><p>Para vídeos HEVC compatíveis, o Prisma lê o cabeçalho e solicita o perfil Dolby Vision antes da reprodução. Se a abertura falhar, tenta novamente em modo automático. A preferência vale para o próximo vídeo.</p><p>Prioridade de fontes anunciadas • Dolby Vision → Dolby Vision + HDR → HDR → demais. Durante o filme, abra Mais → Diagnóstico para conferir a faixa e a resolução. O modo de saída depende dos codecs, da fonte e do monitor.</p><p>Áudio · O modo automático prioriza o áudio espacial ativo no Windows. Em Mais, escolha a saída e o modo de áudio. Para enviar a faixa à soundbar, prefira passthrough HDMI com volume do Prisma em 100% e velocidade 1×. Ajuste o volume no receptor. Pressione A para conferir a saída e escolher a faixa.</p><p>Espaço para pausar · ← e → para saltar 10 s · F11 para tela cheia em todo o Prisma · Esc para sair da tela cheia ou voltar.</p></div>',
+        '<h2>Complementos</h2><p>Instale somente serviços de confiança. Os complementos recebem suas buscas ou identificadores de títulos. As URLs ficam salvas neste PC.</p><div class="row"><input id="manifest" class="grow" placeholder="https://…/manifest.json"><button id="install">Instalar</button></div><div id="addons"></div><h2>Reprodução</h2><div class="panel"><span class="eyebrow">PRISMA 0.9.14 · WINDOWS</span><h3>Player integrado · Direct3D 11</h3><label>Modo de abertura <select id="opening"><option value="dv">Priorizar Dolby Vision</option><option value="auto">Automático do Media Foundation</option></select></label><p>Para vídeos HEVC compatíveis, o Prisma lê o cabeçalho e solicita o perfil Dolby Vision antes da reprodução. Se a abertura falhar, tenta novamente em modo automático. A preferência vale para o próximo vídeo.</p><p>Prioridade de fontes anunciadas • Dolby Vision → Dolby Vision + HDR → HDR → demais. Durante o filme, abra Mais → Diagnóstico para conferir a faixa e a resolução. O modo de saída depende dos codecs, da fonte e do monitor.</p><p>Áudio · O modo automático prioriza o áudio espacial ativo no Windows. Em Mais, escolha a saída e o modo de áudio. Para enviar a faixa à soundbar, prefira passthrough HDMI com volume do Prisma em 100% e velocidade 1×. Ajuste o volume no receptor. Pressione A para conferir a saída e escolher a faixa.</p><p>Espaço para pausar · ← e → para saltar 10 s · F11 para tela cheia em todo o Prisma · Esc para sair da tela cheia ou voltar.</p></div>',
       );
       captionSettings();
       $("#opening").value=db.automatic?"auto":"dv";

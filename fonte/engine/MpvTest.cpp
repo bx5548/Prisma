@@ -11,6 +11,8 @@
 int main() {
     using namespace sound;
     assert(utf8(wide("Prisma · áudio")) == "Prisma · áudio");
+    assert(wasapiID(L"{0.0.0.00000000}.{endpoint}") == "{endpoint}");
+    assert(wasapiID(L"{endpoint}") == "{endpoint}");
     MpvTrack joc{1, 2, "eac3", "eng", "Dolby Digital Plus + Dolby Atmos"};
     MpvTrack thd{2, 3, "truehd", "eng", "Dolby TrueHD + Dolby Atmos"};
     assert(joc.atmos() && thd.atmos());
@@ -53,6 +55,16 @@ int main() {
     player.acknowledgedSeek = player.seekSerial;
     player.playbackRestarted();
     assert(player.primed);
+    // A 200 response without byte ranges cannot acknowledge a seek.
+    // Stay primed and discard the old track's clock and format instead.
+    player.sequential = true;
+    player.ready = player.encoded = true;
+    player.previous = 13;
+    auto serial = player.seekSerial;
+    assert(player.resumeTrack(12));
+    assert(player.primed && !player.pendingSeek && player.seekSerial == serial);
+    assert(!player.ready && !player.encoded && player.previous < 0 && player.position == 12);
+    player.sequential = false;
     player.loaded = false;
     player.tracks.clear();
     assert(player.wantedId() == 0);

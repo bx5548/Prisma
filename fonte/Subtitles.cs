@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -40,6 +42,7 @@ sealed partial class Prisma
     public sealed class CaptionStyle
     {
         public int size { get; set; } = 17;
+        public int hdrNits { get; set; } = 400;
         public bool bold { get; set; } = true;
         public bool background { get; set; } = true;
         public bool outline { get; set; }
@@ -75,18 +78,24 @@ sealed partial class Prisma
             shadow = null;
             letters = new GraphicsPath();
             float em = Font.Size;
-            stroke = em * .12f;
             int margin = (int)Math.Ceiling(em * .17f);
             int x = Math.Max(Padding.Left, margin), y = Math.Max(Padding.Top, margin);
-            using (var format = new StringFormat { Alignment = StringAlignment.Center })
-            using (var surface = new Bitmap(1,1))
-            using (var g = Graphics.FromImage(surface)) {
-                var area = new Size(Math.Max(1, limit.Width - 2*x), Math.Max(1, limit.Height - 2*y));
-                var measured = Size.Ceiling(g.MeasureString(Text, Font, area, format));
-                Size = new Size(Math.Min(area.Width, measured.Width)+2*x, Math.Min(area.Height, measured.Height)+2*y);
-                letters.AddString(Text, Font.FontFamily, (int)Font.Style, em,
-                    new Rectangle(x,y,Width-2*x,Height-2*y), format);
+            // Lay out once. Measuring in a wide box and drawing in a narrower
+            // one can wrap the last word onto a line outside the measured box.
+            int width = Math.Max(1, limit.Width - 2*x), height = Math.Max(1, limit.Height - 2*y);
+            using (var format = new StringFormat { Alignment = StringAlignment.Center,
+                    FormatFlags = StringFormatFlags.NoClip, Trimming = StringTrimming.None }) {
+                letters.AddString(Text.Replace("\r\n","\n"), Font.FontFamily, (int)Font.Style, em,
+                    new RectangleF(0,0,width,0), format);
             }
+            var bounds = letters.GetBounds();
+            float scale = Math.Min(1f, Math.Min(width / Math.Max(1f,bounds.Width), height / Math.Max(1f,bounds.Height)));
+            using (var fit = new Matrix(scale,0,0,scale,x-bounds.Left*scale,y-bounds.Top*scale))
+                letters.Transform(fit);
+            Size = new Size((int)Math.Ceiling(bounds.Width*scale)+2*x,
+                            (int)Math.Ceiling(bounds.Height*scale)+2*y);
+            em *= scale;
+            stroke = em * .12f;
             if (Appearance.shadow) {
                 shadow = (GraphicsPath)letters.Clone();
                 using (var move = new Matrix()) {
@@ -111,16 +120,70 @@ sealed partial class Prisma
             Region = clip;
             Invalidate();
         }
-        protected override void OnPaint(PaintEventArgs e)
+        [DllImport("Prisma.Engine.dll")] static extern int CaptionHDR(ref IntPtr output, IntPtr hwnd);
+        [DllImport("Prisma.Engine.dll")] static extern int DrawCaptionHDR(IntPtr output, IntPtr hwnd,
+            IntPtr pixels, int stride, int width, int height, int nits);
+        [DllImport("Prisma.Engine.dll")] static extern void FreeCaptionOutput(IntPtr output);
+        IntPtr output;
+        bool hdr, failed;
+        public string OutputMode { get; private set; } = "aguardando legenda";
+        void ReleaseOutput()
         {
-            if (letters == null) return;
-            var g = e.Graphics;
+            if (output != IntPtr.Zero) FreeCaptionOutput(output);
+            output = IntPtr.Zero;
+            hdr = false;
+        }
+        public void ResetOutput()
+        {
+            ReleaseOutput();
+            failed = false;
+            OutputMode = "aguardando legenda";
+        }
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            ResetOutput();
+            base.OnHandleDestroyed(e);
+        }
+        public void CheckDisplay()
+        {
+            if (!IsHandleCreated || failed || Appearance.hdrNits <= 0) return;
+            try {
+                int state = CaptionHDR(ref output, Handle);
+                if (state == 2 || (state != 0) != hdr) { hdr = state != 0; Invalidate(); }
+            }
+            catch (EntryPointNotFoundException) { failed = true; }
+            catch (DllNotFoundException) { failed = true; }
+        }
+        void PaintText(Graphics g)
+        {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             if (shadow != null) g.FillPath(Brushes.Black, shadow);
             if (Appearance.outline)
                 using (var pen = new Pen(Color.Black, stroke) { LineJoin = LineJoin.Round })
                     g.DrawPath(pen, letters);
             using (var brush = new SolidBrush(ForeColor)) g.FillPath(brush, letters);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (letters == null) return;
+            CheckDisplay();
+            if (hdr) {
+                using (var image = new Bitmap(Width,Height,PixelFormat.Format32bppRgb)) {
+                    using (var g = Graphics.FromImage(image)) { g.Clear(Color.Black); PaintText(g); }
+                    var bits = image.LockBits(ClientRectangle,ImageLockMode.ReadOnly,image.PixelFormat);
+                    try {
+                        int nits = DrawCaptionHDR(output,Handle,bits.Scan0,bits.Stride,Width,Height,Appearance.hdrNits);
+                        if (nits > 0) {
+                            OutputMode = "HDR scRGB · alvo de " + nits + " nits";
+                            return;
+                        }
+                    } finally { image.UnlockBits(bits); }
+                }
+                ReleaseOutput();
+                failed = true;
+            }
+            OutputMode = failed ? "SDR · camada HDR indisponível" : "SDR";
+            PaintText(e.Graphics);
         }
         protected override void Dispose(bool disposing)
         {
@@ -187,7 +250,7 @@ sealed partial class Prisma
     internal static List<Cue> ParseCaptions(string text)
     {
         var result = new List<Cue>();
-        var lines = text.TrimStart('\uFEFF').Replace("\r","").Split('\n');
+        var lines = text.TrimStart('\uFEFF').Replace("\r\n","\n").Replace('\r','\n').Split('\n');
         for (int i=0; i<lines.Length; i++)
         {
             var match = Regex.Match(lines[i],@"^\s*([\d:,.]+)\s*-->\s*([\d:,.]+)");
@@ -196,7 +259,9 @@ sealed partial class Prisma
             var content = new StringBuilder();
             while (++i < lines.Length && !string.IsNullOrWhiteSpace(lines[i]))
                 content.AppendLine(lines[i]);
-            var plain = WebUtility.HtmlDecode(Regex.Replace(content.ToString(),@"<[^<>\n]{1,128}>","")).Trim();
+            var body = Regex.Replace(content.ToString(), @"(?i)<br\s*/?>|\\N", "\n");
+            var plain = WebUtility.HtmlDecode(Regex.Replace(body,@"<[^<>\n]{1,128}>","")).Trim()
+                .Replace("\r\n","\n").Replace('\r','\n');
             if (plain.Length > 0) result.Add(new Cue { start=a, end=b, text=plain });
         }
         result.Sort((a,b) => a.start.CompareTo(b.start));
@@ -238,6 +303,53 @@ sealed partial class Prisma
             menu.Close(); SubtitleMenu(false);
         }
     }
+    // Some converted tracks repeat entire lines and lose the spaces at old
+    // line endings. Never guess word boundaries from capitalization alone.
+    internal static bool SuspectSpacing(List<Cue> cues)
+    {
+        return cues.Count(c => {
+            var lines = c.text.Split('\n');
+            return lines.Length == 2 && lines[0].Length >= 8 && lines[0] == lines[1];
+        }) >= 4;
+    }
+    internal static int RepairSpacing(List<Cue> cues, List<Cue> reference)
+    {
+        if (SuspectSpacing(reference)) return 0;
+        var fixes = new Dictionary<int,string>();
+        int j = 0;
+        for (int i=0; i<cues.Count; i++) {
+            var cue = cues[i];
+            while (j < reference.Count && (cue.start-reference[j].start).TotalMilliseconds > 100) j++;
+            if (j == reference.Count) break;
+            var other = reference[j];
+            if (Math.Abs((cue.start-other.start).TotalMilliseconds) > 100 ||
+                Math.Abs((cue.end-other.end).TotalMilliseconds) > 100 || cue.text == other.text) continue;
+            string a = Regex.Replace(cue.text,@"\s+",""), b = Regex.Replace(other.text,@"\s+","");
+            if (a == b || a == b+b) fixes[i] = other.text;
+        }
+        if (fixes.Count < 4) return 0;
+        foreach (var fix in fixes) {
+            var cue = cues[fix.Key];
+            cue.text = fix.Value;
+            cues[fix.Key] = cue;
+        }
+        return fixes.Count;
+    }
+    async Task CheckSpacing(Subtitle selected, List<Cue> cues, CancellationToken token)
+    {
+        if (selected.lang != "pob" || !SuspectSpacing(cues)) return;
+        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token)) {
+            timeout.CancelAfter(4000);
+            foreach (var other in online.Where(t=>t.lang=="pob" && t.url!=selected.url).Take(3)) {
+                try {
+                    var data = await FetchText(other.url,timeout.Token);
+                    if (await Task.Run(()=>RepairSpacing(cues,ParseCaptions(data)),timeout.Token) > 0) break;
+                }
+                catch (OperationCanceledException) { break; }
+                catch (HttpRequestException) { continue; }
+            }
+        }
+    }
     async void DownloadSubtitle(Subtitle s)
     {
         CancelTransfer();
@@ -248,6 +360,7 @@ sealed partial class Prisma
         {
             string data = await FetchText(s.url,cancel);
             var parsed = await Task.Run(() => ParseCaptions(data),cancel);
+            if (!cancel.IsCancellationRequested) await CheckSpacing(s,parsed,cancel);
             if (!cancel.IsCancellationRequested) ApplySubtitles(parsed,s.url);
         }
         catch (Exception)

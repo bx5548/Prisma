@@ -98,6 +98,18 @@ inline HRESULT clientFor(const Endpoint &e, ComPtr<IAudioClient> &client) {
     return dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
                          (void **)client.ReleaseAndGetAddressOf());
 }
+// IsFormatSupported can succeed even when another app owns the device.
+// A shared client in the mix format detects this particular case
+// without starting playback. Release it before negotiating passthrough.
+inline bool occupied(const Endpoint &device) {
+    ComPtr<IAudioClient> client;
+    WAVEFORMATEX *mix = nullptr;
+    if (FAILED(clientFor(device, client)) || FAILED(client->GetMixFormat(&mix)))
+        return false;
+    HRESULT hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 0, 0, mix, nullptr);
+    CoTaskMemFree(mix);
+    return hr == AUDCLNT_E_DEVICE_IN_USE;
+}
 inline bool supports(IAudioClient *client, WAVEFORMATEXTENSIBLE_IEC61937 &wave) {
     auto &ex = wave.FormatExt;
     if (client->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, &ex.Format, nullptr) == S_OK)

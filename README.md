@@ -6,14 +6,14 @@
 
 <p align="center">
   Player de mídia para Windows com foco em Dolby Vision e áudio espacial.<br>
-  <strong>0.9.11 · prévia para Windows 11 x64</strong>
+  <strong>0.9.14 · prévia para Windows 11 x64</strong>
 </p>
 
 Extraia a pasta inteira em um diretório novo. Feche a versão anterior e abra Prisma.exe. Prisma.UI.exe e Prisma.Engine.dll fazem parte do aplicativo. Mantenha as DLLs na mesma pasta, inclusive libmpv-2.dll. O pacote já inclui os decodificadores do FFmpeg dentro dessa biblioteca. A versão é portátil e sem assinatura digital.
 
 ## Catálogos e legendas
 
-Em **Configurações → Legendas**, ajuste cor, tamanho, negrito, fundo, contorno e sombra. A prévia acompanha as mudanças. O Prisma salva o estilo para o próximo vídeo. Para desfazer os ajustes, escolha **Restaurar padrão**.
+Em **Configurações → Legendas**, ajuste cor, tamanho, negrito, fundo, contorno e sombra. Com o HDR do Windows ativo, **Brilho HDR** ajusta o branco das legendas em todos os vídeos. O padrão é 400 nits, limitado pelo pico informado pela tela. A prévia é SDR. Confira a saída em **Mais → Diagnóstico** durante a reprodução. O Prisma salva o estilo para o próximo vídeo. Para desfazer os ajustes, escolha **Restaurar padrão**.
 
 A página do título mostra o logotipo, a imagem de fundo, o tipo, o ano, a duração, os gêneros e a nota do IMDb quando disponíveis no catálogo. Se a arte faltar, o Prisma usa o título em texto e tenta o pôster como fundo.
 
@@ -45,7 +45,9 @@ Pressione **A** para conferir a faixa, a saída e o modo em uso. Em **Mais → S
 
 **Como conferir o Atmos** — Pressione **A**. A marca na faixa identifica a origem. Se o modo indicar PCM, o áudio foi decodificado no computador e os objetos originais não seguem no PCM. Com passthrough, confira em **Mais → Diagnóstico** o formato comprimido informado pelo libmpv e confirme a indicação Atmos no painel da soundbar. O formato do transporte e a frequência do dispositivo não comprovam o que o receptor decodificou.
 
-Em arquivos MKV reconhecidos pelo leitor, o Prisma separa as faixas de áudio antes de iniciar o vídeo. Isso evita a disputa pelo HDMI entre o Media Foundation e o libmpv. O vídeo controla a pausa, a posição e a velocidade do áudio. O player abre uma segunda leitura da fonte. Links de uso único, servidores que limitam conexões e arquivos sem índice podem prejudicar a reprodução ou a busca.
+Em arquivos MKV reconhecidos pelo leitor, o Prisma separa as faixas de áudio antes de iniciar o vídeo. Isso evita a disputa pelo HDMI entre o Media Foundation e o libmpv. O vídeo controla a pausa, a posição e a velocidade do áudio.
+
+Em MKVs por HTTPS com suporte a intervalos de bytes, o Prisma consulta o índice diretamente e compartilha os trechos lidos em memória entre o áudio e o vídeo. Ao abrir a mesma fonte por Explorar ou Recentes, o modo de compatibilidade do libmpv também usa os metadados do MKV e as preferências de saída HDMI. Na ausência de uma única faixa marcada como padrão, o Prisma começa pela primeira faixa de áudio. Links de uso único, servidores que limitam conexões e arquivos sem índice podem prejudicar a reprodução ou a busca.
 
 Se a saída exclusiva falhar, o player desativa o passthrough e tenta PCM compartilhado. Se o Windows retornar C00D4E85, o Prisma libera a sessão e tenta retomar a posição anterior uma vez. Se a saída continuar ocupada, confira os aplicativos que usam áudio exclusivo. Antes de uma escolha manual, o Prisma pode tentar outra faixa, dando preferência ao mesmo idioma. Depois que você escolhe uma faixa, o Prisma tenta outros modos de reprodução para essa mesma faixa. Se nenhum funcionar, mantém a seleção e avisa no menu de áudio.
 
@@ -82,7 +84,7 @@ A barra de título acompanha o modo claro ou escuro escolhido para os aplicativo
 - A abre as faixas de áudio. M alterna o som e as setas para cima e para baixo ajustam o volume. O botão 1× muda a velocidade. Em Mais, escolha a saída de áudio, edite os favoritos ou abra o diagnóstico.
 - A barra semitransparente e o cursor somem após 3 segundos sem interação, inclusive em pausa, em janela ou em tela cheia. Mova o mouse ou use um atalho para exibi-los novamente. O menu aberto e os controles em uso permanecem visíveis. A barra mostra a estimativa de término quando há duração conhecida. C abre as legendas online e locais em SRT ou WebVTT UTF-8.
 - O Prisma solicita 10 segundos de buffer às fontes de rede compatíveis. Ao trocar de faixa pela rede, ele reaproveita a conexão quando possível e aguarda a nova faixa ficar pronta por até 20 segundos. Para arquivos locais, a espera é de cerca de 5 segundos. Pressione Espaço para retomar antes do fim da espera. Se o vídeo já estava pausado, a troca mantém a pausa.
-- O histórico salva periodicamente a posição. Retomada, áudio e seleção de faixas dependem do que a fonte e o Windows disponibilizam.
+- O histórico salva periodicamente a posição. Alguns servidores entregam um MKV grande em sequência antes de permitir o acesso a outros pontos do filme. Nesse período, a troca de faixa continua disponível. Ao usar a linha do tempo, o Prisma verifica se o servidor já aceita a busca. Se a barra avisar que a fonte ainda não permite navegar, tente novamente mais tarde ou escolha outra fonte.
 
 ## Requisitos e dados
 

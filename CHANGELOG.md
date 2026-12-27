@@ -1,5 +1,32 @@
 # Histórico de versões
 
+## 0.9.14 · 27 de dezembro de 2026
+
+### Legendas PT-BR e HDR
+
+- Corrigidos cortes no fim das frases e quebras de linha em legendas SRT e WebVTT. Em faixas PT-BR do OpenSubtitles com linhas duplicadas, o Prisma tenta recuperar os espaços usando outra versão compatível, mantendo os tempos originais.
+- Em Configurações → Legendas, ajuste o brilho HDR de 203 a 1.000 nits ou escolha SDR. O padrão é 400 nits, limitado pelo pico informado pela tela. Confira o modo ativo em Mais → Diagnóstico.
+
+### Áudio HDMI e reprodução de MKVs
+
+- Inclui as correções das versões locais 0.9.12 e 0.9.13 para identificação e troca de faixas, passthrough HDMI e recuperação quando outro aplicativo ocupa a saída.
+- Melhora a leitura de MKVs por HTTPS e mantém a faixa selecionada ao retomar ou avançar quando o servidor permite acesso por posição.
+
+## 0.9.13 · 27 de dezembro de 2026
+
+### Faixas de áudio e navegação em MKVs grandes
+- O Prisma lê idiomas, codecs e indicadores de Atmos e DTS-HD MA no começo do MKV mesmo quando o servidor omite o tamanho do arquivo.
+- A troca de faixa em uma transmissão sequencial mantém a leitura em andamento. Antes, o pedido de reposicionamento podia interromper o passthrough e provocar uma troca para PCM.
+- Ao avançar, voltar ou retomar uma transmissão sequencial, o Prisma verifica novamente se o servidor já aceita leitura por posição. Se aceitar, o filme reabre no ponto escolhido com a seleção de áudio preservada. Caso contrário, a reprodução continua e a barra informa a limitação.
+
+## 0.9.12 · 27 de dezembro de 2026
+
+### Reprodução por Explorar e Recentes
+- Em MKVs por HTTPS com suporte a leitura por intervalos, vídeo e áudio compartilham os dados em memória. O Prisma pode consultar o índice no fim do arquivo sem ler todo o filme em sequência.
+- O modo de compatibilidade do libmpv passou a respeitar a preferência de passthrough HDMI, o dispositivo escolhido, o volume e a velocidade. A indicação de saída usa o formato informado pelo libmpv.
+- Os dois motores usam os mesmos nomes, números e critérios de seleção inicial quando leem as faixas do mesmo MKV pelo leitor compartilhado.
+- Quando outro aplicativo bloqueia a saída HDMI, o Prisma tenta reabrir a sessão uma vez e avisa se o dispositivo continua ocupado. Isso evita trocar de faixa por engano.
+
 ## 0.9.11 · 27 de dezembro de 2026
 
 ### Reprodução HDR10

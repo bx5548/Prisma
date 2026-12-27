@@ -294,14 +294,15 @@ sealed partial class Prisma : Form
         caption.Hide(); Reveal();
         current = new Session.Frame(); opened = false; ticks = 0; seek.Enabled = false;
         info.Text = "Abrindo · Media Foundation + Direct3D 11";
-        engine = new Session(outputPanel.Handle, activeUrl, start, activeVolume / 100.0, automatic, audioMode, audioDeviceId);
+        engine = new Session(outputPanel.Handle, activeUrl, start, activeVolume / 100.0, automatic, audioMode, audioDeviceId, page);
         timer.Interval = 200; timer.Start();
     }
     string Diagnostic()
     {
         var d = current.data;
         var b = new System.Text.StringBuilder();
-        b.AppendLine("Prisma 0.9.11 · Media Foundation / Direct3D 11 / DirectComposition");
+        b.AppendLine("Prisma 0.9.14 · Media Foundation / Direct3D 11 / DirectComposition");
+        b.AppendLine("Legendas · " + caption.OutputMode);
         b.AppendLine("Fonte · " + (announcedDV ? (announcedHDR ? "DV + HDR anunciados" : "DV anunciado") : "sem indicação de DV pelo catálogo"));
         b.AppendLine("Vídeo · " + d.width + " × " + d.height + " · Janela " + d.areaW + " × " + d.areaH);
         b.AppendLine("Configuração DV · " + (d.profile > 0 ? "perfil " + d.profile + " · compat. " + d.compat + " · indicador RPU " + (d.rpu != 0 ? "presente" : "ausente") : "não identificada na leitura inicial"));
@@ -419,6 +420,7 @@ sealed partial class Prisma : Form
         {
             caption.Text = captions[nextCue].text;
             caption.Show();
+            if (ticks % 5 == 0) caption.CheckDisplay();
         }
         else caption.Hide();
         if (++ticks % 25 == 0) Report(null);
@@ -436,6 +438,7 @@ sealed partial class Prisma : Form
     {
         timer.Stop();
         ResetSubtitles(); menu.Close();
+        caption.ResetOutput();
         SetThreadExecutionState(0x80000000);
         try { Report(error, true); } catch { }
         token = 0;

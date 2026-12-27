@@ -22,7 +22,18 @@ class SubtitlesTest
             view.Text = "Ação e emoção\nSegunda linha";
             view.DrawToBitmap(bitmap, view.Bounds);
             Check(view.Region != null && !view.Region.IsVisible(0,0) && view.ForeColor.G == 223, "custom style");
+            view.Limit = new System.Drawing.Size(170,60);
+            view.Text = "A última palavra precisa aparecer inteira";
+            Check(view.Height <= 60 && view.Width <= 170 && view.Height > 40, "wrap and fit");
         }
+        var breaks = Prisma.ParseCaptions("1\r00:00:01,000 --> 00:00:02,000\rUma<br />linha\\Noutra\rúltima");
+        Check(breaks.Single().text == "Uma\nlinha\noutra\núltima","HTML, ASS and CR breaks");
+        var original = Enumerable.Range(1,5).Select(i=>new Prisma.Cue { start=TimeSpan.FromSeconds(i),
+            end=TimeSpan.FromSeconds(i+1), text="Duaslinhas\nDuaslinhas" }).ToList();
+        var reference = original.Select(c=>new Prisma.Cue {start=c.start, end=c.end, text="Duas\nlinhas"}).ToList();
+        reference[4] = new Prisma.Cue {start=original[4].start,end=original[4].end,text="Outra fala"};
+        Check(Prisma.SuspectSpacing(original) && Prisma.RepairSpacing(original,reference)==4 &&
+            original[0].text=="Duas\nlinhas" && original[4].text=="Duaslinhas\nDuaslinhas","PT-BR spacing");
         Check(Prisma.LookupUrl("tt0133093").EndsWith("movie/tt0133093.json"), "movie");
         Check(Prisma.LookupUrl("tt0944947:1:2").EndsWith("series/tt0944947:1:2.json"), "series");
         Check(Prisma.LookupUrl("file://a") == null && Prisma.LookupUrl("tt1234567/") == null, "id");
