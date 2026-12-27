@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## 0.9.11 · 27 de dezembro de 2026
+
+### Reprodução HDR10
+- Ao abrir um vídeo Dolby Vision 8.1, o Prisma usa a camada HDR10 se a tela anunciar HDR10 sem Dolby Vision.
+- Corrigida a seleção de Dolby Vision na Samsung SAM721B quando a conexão anuncia suporte indevido.
+- Em Mais → Diagnóstico, confira se aparece “Base HDR10 solicitada”. Mantenha o HDR ligado no Windows e reabra o vídeo após trocar de tela.
+
 ## 0.9.10 · 26 de dezembro de 2026
 
 ### Legendas
