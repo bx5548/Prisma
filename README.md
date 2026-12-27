@@ -51,6 +51,8 @@ Se a saída exclusiva falhar, o player desativa o passthrough e tenta PCM compar
 
 ## Teste de Dolby Vision
 
+Com **Priorizar Dolby Vision**, ao abrir um vídeo híbrido 8.1, o Prisma consulta a tela da janela. Se ela anunciar HDR10 sem Dolby Vision, o player solicita a camada HDR10. Confira **HDR10 solicitado** em Mais → Diagnóstico e confirme o sinal na própria tela. Deixe **Usar HDR** ligado no Windows para essa tela. Ao trocar de monitor, reabra o vídeo. Se a leitura da tela falhar, o Prisma mantém a prioridade Dolby Vision. O perfil 5 não tem base HDR10.
+
 1. Em Complementos → Reprodução, deixe **Priorizar Dolby Vision**. Esse é o padrão. Abra primeiro o arquivo que já aciona o banner no monitor.
 2. Abra um filme híbrido Dolby Vision 8.1 e HDR10. Em Mais → Diagnóstico, confira as dimensões do vídeo e os campos Configuração DV, Amostra HEVC e Descritor MF.
 3. **dvhe.08 · NAL 62 solicitado** indica que o Prisma releu o perfil e as instruções de encaminhamento no descritor da fonte. O Windows ainda pode selecionar outra saída. Verifique o monitor. A assinatura da amostra é uma verificação parcial. Uma amostra inconclusiva não descarta o perfil registrado no cabeçalho.

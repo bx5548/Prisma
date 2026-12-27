@@ -23,6 +23,34 @@
 #include "Vision.h"
 #include "PlaybackBuffer.h"
 using Microsoft::WRL::ComPtr;
+
+static bool hdr10Display(HWND hwnd) {
+    MONITORINFOEXW info = {};
+    info.cbSize = sizeof(info);
+    if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &info))
+        return false;
+    bool found = false;
+    DISPLAY_DEVICEW device = {};
+    device.cb = sizeof(device);
+    for (DWORD i = 0; EnumDisplayDevicesW(info.szDevice, i, &device, EDD_GET_DEVICE_INTERFACE_NAME); ++i) {
+        if (!(device.StateFlags & DISPLAY_DEVICE_ACTIVE)) continue;
+        if (found) return false; // Mirrored outputs may have different capabilities.
+        std::wstring id(device.DeviceID);
+        auto end = id.find(L"#{");
+        if (id.rfind(L"\\\\?\\DISPLAY#", 0) != 0 || end == std::wstring::npos) return false;
+        id = id.substr(4, end - 4);
+        std::replace(id.begin(), id.end(), L'#', L'\\');
+        auto key = L"SYSTEM\\CurrentControlSet\\Enum\\" + id + L"\\Device Parameters";
+        uint8_t edid[128 * 256];
+        DWORD bytes = sizeof(edid);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, key.c_str(), L"EDID", RRF_RT_REG_BINARY,
+                         nullptr, edid, &bytes) != ERROR_SUCCESS ||
+            !vision::hdr10WithoutDolby(edid, bytes))
+            return false;
+        found = true;
+    }
+    return found;
+}
 using std::wstring;
 #define CHECK(op)                                                                                        \
     do {                                                                                                 \
@@ -422,6 +450,18 @@ struct Player {
         if (sub != MFVideoFormat_HEVC && sub != MFVideoFormat_HEVC_ES && sub != MFVideoFormat_H265 &&
             sub.Data1 != 0x31687664 && sub.Data1 != 0x65687664)
             return S_OK;
+        if (cfg.profile == 8 && hdr10Display(hwnd)) {
+            // Only eligible profile 8.1 has an HDR10-compatible base layer.
+            CHECK(media->DeleteItem(renderer));
+            CHECK(media->DeleteItem(forwardNAL));
+            CHECK(media->DeleteItem(decodeOrder));
+            CHECK(media->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_2084));
+            CHECK(media->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT2020));
+            CHECK(media->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT2020_10));
+            CHECK(handler->SetCurrentMediaType(media.Get()));
+            signaled = -10;
+            return S_OK;
+        }
         const wchar_t *tag = cfg.profile == 8 ? L"dvhe.08" : L"dvhe.05";
         CHECK(media->SetString(renderer, tag));
         CHECK(media->SetUINT32(forwardNAL, 62));

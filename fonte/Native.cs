@@ -306,7 +306,7 @@ sealed partial class Prisma : Form
         b.AppendLine("Vídeo · " + d.width + " × " + d.height + " · Janela " + d.areaW + " × " + d.areaH);
         b.AppendLine("Configuração DV · " + (d.profile > 0 ? "perfil " + d.profile + " · compat. " + d.compat + " · indicador RPU " + (d.rpu != 0 ? "presente" : "ausente") : "não identificada na leitura inicial"));
         if (d.profile != 0) b.AppendLine("Amostra HEVC · " + (d.sample != 0 ? "assinatura RPU encontrada" : "inconclusiva"));
-        b.AppendLine("Descritor MF · " + (d.signaled > 0 ? "dvhe." + d.signaled.ToString("00") + " · NAL 62 solicitado" : "automático"));
+        b.AppendLine("Descritor MF · " + (d.signaled == -10 ? "Base HDR10 solicitada · PQ / BT.2020" : d.signaled > 0 ? "dvhe." + d.signaled.ToString("00") + " · NAL 62 solicitado" : "automático"));
         b.AppendLine("Áudio · " + (d.audio == 1 ? "detectado" : "não detectado") + " · volume " + activeVolume + "%");
         b.AppendLine("Preferência · " + (current.pcmOnly ? "PCM estéreo" : current.preferHDMI ? "Passthrough HDMI" : current.spatial ? "Espacial Windows" : current.multichannelPCM ? "PCM multicanal" : "Automático (HDMI ou PCM)"));
         b.AppendLine("Modo · " + current.sound + (current.route == "" ? "" : " · " + current.route));
@@ -394,7 +394,7 @@ sealed partial class Prisma : Form
         var d = current.data;
         if (d.ended != 0) { ended = true; CloseVideo(null); return; }
         bool playing = d.paused == 0;
-        codec = d.width + " × " + d.height + (d.signaled > 0 ? " · DV " + d.signaled + " solicitado" : " · Automático");
+        codec = d.width + " × " + d.height + (d.signaled == -10 ? " · HDR10 solicitado" : d.signaled > 0 ? " · DV " + d.signaled + " solicitado" : " · Automático");
         if (!opened) { opened = true; Report(null); }
         SetThreadExecutionState(playing ? 0x80000003u : 0x80000000u);
         pause.Text = playing ? "\uE769" : "\uE768";

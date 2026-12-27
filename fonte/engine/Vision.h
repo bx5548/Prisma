@@ -6,6 +6,45 @@
 // Inspect only codec configuration records. A file name or an arbitrary
 // HDR10 SEI must never be sufficient to label a stream as Dolby Vision.
 namespace vision {
+// Require a complete EDID. A missing extension can hide Dolby capability.
+inline bool hdr10WithoutDolby(const uint8_t *data, size_t size) {
+    if (size < 128 || memcmp(data, "\0\xff\xff\xff\xff\xff\xff\0", 8) ||
+        size != 128u * (1u + data[126]))
+        return false;
+    bool hdr = false;
+    for (size_t offset = 0; offset < size; offset += 128) {
+        auto p = data + offset;
+        uint8_t sum = 0;
+        for (int i = 0; i < 128; ++i)
+            sum += p[i];
+        if (sum) return false;
+        if (!offset || p[0] != 2 || !p[2]) continue;
+        size_t end = p[2];
+        if (end < 4 || end > 127) return false;
+        for (size_t i = 4; i < end;) {
+            int tag = p[i] >> 5;
+            size_t n = p[i++] & 31;
+            if (i + n > end) return false;
+            auto block = p + i;
+            // CTA static HDR metadata, PQ and metadata type 1.
+            if (tag == 7 && n >= 3 && block[0] == 6 && (block[1] & 4) && (block[2] & 1))
+                hdr = true;
+            // SAM721B reports this DV block even on the user's HDR10-only path.
+            // Ignore just that signature, still requiring PQ and type 1 metadata.
+            if (tag == 7 && n == 11 && !memcmp(data + 8, "\x4c\x2d\x1b\x72", 4) &&
+                !memcmp(block, "\x01\x46\xd0\x00\x48\x0a\x7e\x86\x60\x76\x94", 11)) {
+                i += n;
+                continue;
+            }
+            if ((tag == 7 && n >= 4 && block[0] == 1 &&
+                 !memcmp(block + 1, "\x46\xd0\0", 3)) ||
+                (tag == 3 && n >= 3 && !memcmp(block, "\x46\xd0\0", 3)))
+                return false;
+            i += n;
+        }
+    }
+    return hdr;
+}
 struct Config {
     int profile = 0, compat = 0;
     bool rpu = false, base = false, enhancement = false;
