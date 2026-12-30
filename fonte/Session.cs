@@ -23,10 +23,33 @@ internal sealed class Session
     [DllImport(dll, ExactSpelling = true)] static extern int PR_AudioHoldSeconds(IntPtr p);
     [DllImport(dll, ExactSpelling = true)] static extern int PR_Sequential(IntPtr p);
     [DllImport(dll, ExactSpelling = true, CharSet = CharSet.Unicode)]
+    static extern int PR_TrackPreferences(IntPtr p, string language, string codec, string saved);
+    [DllImport(dll, ExactSpelling = true, CharSet = CharSet.Unicode)]
     static extern int PR_AudioPreferences(IntPtr p, int mode, string endpoint);
     [DllImport(dll, ExactSpelling = true)] static extern int PR_Command(IntPtr p, int op, double value);
     [DllImport(dll, ExactSpelling = true)] static extern void PR_Close(IntPtr p);
     [DllImport(dll, ExactSpelling = true, CharSet = CharSet.Unicode)] static extern int PR_Label(IntPtr p, int index, int device, StringBuilder text, int length);
+
+    [DllImport(dll, ExactSpelling = true, CharSet = CharSet.Unicode)]
+    static extern int PR_Chapter(IntPtr p, int index, out double start, StringBuilder title, int size);
+
+    internal sealed class Chapter
+    {
+        public double start;
+        public string title;
+    }
+    static Chapter[] ReadChapters(IntPtr p, double duration)
+    {
+        var list = new SortedDictionary<double, Chapter>();
+        var title = new StringBuilder(256);
+        for (int i = 0; i < 1024 && PR_Chapter(p, i, out double start, title, title.Capacity) != 0; i++)
+            if (start >= 0 && start < duration)
+                list[start] = new Chapter { start = start, title = title.ToString().Trim() };
+        var result = new List<Chapter>(list.Values);
+        for (int i = 0; i < result.Count; i++)
+            if (result[i].title == "") result[i].title = "Capítulo " + (i + 1);
+        return result.ToArray();
+    }
 
     internal sealed class Entry
     {
@@ -38,11 +61,12 @@ internal sealed class Session
         public string failure = "", fallback = "", warning = "";
         public bool ready;
         public int audioHoldSeconds;
+        public Chapter[] chapters = Array.Empty<Chapter>();
         public Entry[] tracks = new Entry[0];
         public string[] outputs = new string[0], outputIds = new string[0];
         public int chosenOutput;
-        public bool pcmOnly, preferHDMI, spatial, multichannelPCM;
-        public string sound = "", route = "", endpoint = "", pcmReason = "";
+        public bool pcmOnly, preferHDMI, spatial, multichannelPCM, headphones;
+        public string conversion = "", videoFormat = "", sound = "", route = "", endpoint = "", pcmReason = "";
     }
     internal volatile Frame latest = new Frame();
     readonly ConcurrentQueue<Tuple<int, double>> commands = new ConcurrentQueue<Tuple<int, double>>();
@@ -60,9 +84,10 @@ internal sealed class Session
     }
     internal void Send(int op, double value = 0) { if (!closed) commands.Enqueue(Tuple.Create(op, value)); }
     internal Session(IntPtr hwnd, string url, double start, double volume, bool automatic,
-                     int mode = 0, string deviceId = "", string page = null)
+                     int mode = 0, string deviceId = "", string page = null,
+                     string language = null, string codecPreference = null, string saved = null)
     {
-        var thread = new Thread(() => Run(hwnd, url, start, volume, automatic, mode, deviceId, page)) { IsBackground = true, Name = "Prisma Media Foundation" };
+        var thread = new Thread(() => Run(hwnd, url, start, volume, automatic, mode, deviceId, page, language, codecPreference, saved)) { IsBackground = true, Name = "Prisma Media Foundation" };
         thread.SetApartmentState(ApartmentState.MTA); thread.Start();
     }
     static string MediaRequest(string endpoint, string body)
@@ -76,7 +101,7 @@ internal sealed class Session
     static string OpenMedia(string page, string url)
     {
         var id = MediaRequest(page + "media/open", url);
-        return System.Text.RegularExpressions.Regex.IsMatch(id, @"\A[a-f0-9]{40}/[1-9][0-9]*\.mkv\z")
+        return System.Text.RegularExpressions.Regex.IsMatch(id, @"\A[a-f0-9]{40}/[1-9][0-9]*\.(?:mkv|mp4)\z")
             ? page + "media/" + id : null;
     }
     async Task<string> RetryRanges(string page, string url)
@@ -91,10 +116,11 @@ internal sealed class Session
         }
         return null;
     }
-    void Run(IntPtr hwnd, string url, double start, double volume, bool automatic, int mode, string deviceId, string page)
+    void Run(IntPtr hwnd, string url, double start, double volume, bool automatic, int mode, string deviceId, string page,
+             string language, string codecPreference, string saved)
     {
         string fallback = automatic ? "Modo automático selecionado" : "";
-        bool pcmOnly = false, preferHDMI = false, sharedOnly = false, spatial = false, multichannelPCM = false;
+        bool pcmOnly = false, preferHDMI = false, sharedOnly = false, spatial = false, multichannelPCM = false, headphones = false;
         int selectedTrack = -1, selectedAudio = 0;
         Task<string> rangeRetry = null;
         double seekTarget = 0, rate = 1;
@@ -126,12 +152,14 @@ internal sealed class Session
                     if (useMpv) options = 8 | (sharedOnly ? 4 : 0) | (selectedAudio << 8);
                     double requestedStart = start;
                     hr = PR_Open(out p, hwnd, url, start, volume, options);
+                    if (hr >= 0) hr = PR_TrackPreferences(p, language, codecPreference, saved);
                     if (hr >= 0) hr = PR_AudioPreferences(p, mode, deviceId);
                     int cycle = 0;
+                    Chapter[] chapters = null;
 
                     var tracks = new Entry[0]; var outputs = new string[0]; var outputIds = new string[0];
                     int chosen = 0;
-                    string sound = "", route = "", endpoint = "", pcmReason = "";
+                    string conversion = "", videoFormat = "", sound = "", route = "", endpoint = "", pcmReason = "";
                     while (hr >= 0 && !closed)
                     {
                         Snapshot s;
@@ -181,16 +209,20 @@ internal sealed class Session
                                     preferHDMI = (state & 128) != 0;
                                     spatial = (state & 256) != 0;
                                     multichannelPCM = (state & 512) != 0;
+                                    headphones = (state & 1024) != 0;
                                 }
                                 PR_Label(p, 0, 2, label, 256); sound = label.ToString();
                                 PR_Label(p, 1, 2, label, 256); route = label.ToString();
                                 PR_Label(p, 2, 2, label, 256); pcmReason = label.ToString();
+                                PR_Label(p, 3, 2, label, 256); videoFormat = label.ToString();
+                                PR_Label(p, 4, 2, label, 256); conversion = label.ToString();
                             }
-                            latest = new Frame { data = s, ready = true, audioHoldSeconds = PR_AudioHoldSeconds(p),
+                            if (chapters == null && s.duration > 0) chapters = ReadChapters(p, s.duration);
+                            latest = new Frame { data = s, chapters = chapters ?? Array.Empty<Chapter>(), ready = true, audioHoldSeconds = PR_AudioHoldSeconds(p),
                                 tracks = tracks, outputs = outputs, outputIds = outputIds, fallback = fallback,
-                                multichannelPCM = multichannelPCM,
+                                multichannelPCM = multichannelPCM, headphones = headphones,
                                 warning = warning, chosenOutput = chosen, pcmOnly = pcmOnly, preferHDMI = preferHDMI, spatial = spatial,
-                                sound = sound, route = route, endpoint = endpoint, pcmReason = pcmReason };
+                                conversion = conversion, videoFormat = videoFormat, sound = sound, route = route, endpoint = endpoint, pcmReason = pcmReason };
                             // Apply only the last audio choice queued during this poll.
                             int pendingAudio = -1;
                             while (commands.TryDequeue(out var cmd))

@@ -6,7 +6,7 @@
 
 <p align="center">
   Player de mídia para Windows com foco em Dolby Vision e áudio espacial.<br>
-  <strong>0.9.14 · prévia para Windows 11 x64</strong>
+  <strong>0.9.15 · prévia para Windows 11 x64</strong>
 </p>
 
 Extraia a pasta inteira em um diretório novo. Feche a versão anterior e abra Prisma.exe. Prisma.UI.exe e Prisma.Engine.dll fazem parte do aplicativo. Mantenha as DLLs na mesma pasta, inclusive libmpv-2.dll. O pacote já inclui os decodificadores do FFmpeg dentro dessa biblioteca. A versão é portátil e sem assinatura digital.
@@ -37,7 +37,8 @@ Ao abrir um filme pela rede ou mudar de posição, o Prisma pode mostrar **Carre
 
 Pressione **A** para conferir a faixa, a saída e o modo em uso. Em **Mais → Saída de áudio**, escolha a saída HDMI da TV ou soundbar, ou deixe **Automática** para seguir a saída multimídia padrão. O Prisma mantém a saída e o modo escolhidos ao abrir outros vídeos enquanto o aplicativo estiver aberto.
 
-- **Automático (HDMI ou PCM)** usa passthrough em uma saída de vídeo digital compatível com o formato, com o Prisma a 100% e velocidade 1×. Nos demais casos, tenta PCM. Comece com o volume baixo na soundbar. O volume do Windows pode não controlar o áudio em modo exclusivo.
+- **Automático (HDMI, espacial ou PCM)** usa passthrough em uma saída de vídeo digital compatível com o formato, com o Prisma a 100% e velocidade 1×. Em saídas sem vídeo com áudio espacial ativo, tenta reproduzir TrueHD e Dolby Digital Plus com objetos a 1× pelo Media Foundation. Para Dolby Digital (AC-3), envia os canais originais ao renderizador espacial a 1×. Uma faixa 5.1 aparece como **Espacial Windows · Dolby Digital (AC-3) · 5.1**. O AC-3 não contém objetos Atmos. Se a saída espacial estiver indisponível, tenta PCM. Comece com o volume baixo na soundbar. O volume do Windows pode não controlar o áudio em modo exclusivo.
+- **Fones · Dolby Atmos (Windows)** usa o renderizador espacial selecionado no Windows. Para o JBL Quantum 650, escolha a saída Game e ative Dolby Atmos for Headphones no Windows. A 1×, com vídeo pelo Media Foundation e uma faixa Dolby Digital Plus compatível, pressione **A** e procure **objetos espaciais**. Em Diagnóstico, **Float_SpatialObjects** confirma que o renderizador recebe áudio decodificado com objetos. Se aparecer PCM ou apenas canais, a preservação dos objetos não foi confirmada. TrueHD usa o decodificador próprio do Prisma. O modo de vídeo libmpv usa PCM para fones.
 - **PCM multicanal (libmpv)** decodifica no computador e negocia os canais com o Windows. Em **Mais → Diagnóstico**, confira a disposição dos canais antes e depois da conversão.
 - **PCM estéreo (libmpv)** solicita uma mixagem de dois canais para aumentar a compatibilidade. O Windows pode continuar usando um dispositivo multicanal.
 - **Preferir passthrough HDMI** pede a entrega de AC-3, E-AC-3, TrueHD, DTS ou DTS-HD à saída selecionada. Para Atmos e DTS:X, a faixa original e todo o caminho até o receptor precisam oferecer suporte. Use **100% no Prisma e velocidade 1×**. Comece com o volume do receptor baixo. Reduzir o volume do player ou mudar a velocidade seleciona PCM.
@@ -53,7 +54,7 @@ Se a saída exclusiva falhar, o player desativa o passthrough e tenta PCM compar
 
 ## Teste de Dolby Vision
 
-Com **Priorizar Dolby Vision**, ao abrir um vídeo híbrido 8.1, o Prisma consulta a tela da janela. Se ela anunciar HDR10 sem Dolby Vision, o player solicita a camada HDR10. Confira **HDR10 solicitado** em Mais → Diagnóstico e confirme o sinal na própria tela. Deixe **Usar HDR** ligado no Windows para essa tela. Ao trocar de monitor, reabra o vídeo. Se a leitura da tela falhar, o Prisma mantém a prioridade Dolby Vision. O perfil 5 não tem base HDR10.
+Com **Priorizar Dolby Vision**, ao abrir um vídeo híbrido 8.1 ou perfil 7 com compatibilidade 6, o Prisma consulta a tela da janela. Se ela anunciar HDR10 sem Dolby Vision, o player solicita a camada HDR10. Confira **Base HDR10 solicitada** em Mais → Diagnóstico e confirme o sinal na própria tela. Deixe **Usar HDR** ligado no Windows para essa tela. Ao trocar de monitor, reabra o vídeo. Se a leitura da tela falhar, o Prisma mantém a prioridade Dolby Vision. O perfil 5 não tem base HDR10.
 
 1. Em Complementos → Reprodução, deixe **Priorizar Dolby Vision**. Esse é o padrão. Abra primeiro o arquivo que já aciona o banner no monitor.
 2. Abra um filme híbrido Dolby Vision 8.1 e HDR10. Em Mais → Diagnóstico, confira as dimensões do vídeo e os campos Configuração DV, Amostra HEVC e Descritor MF.
@@ -67,9 +68,9 @@ A interface WebView2 cuida do catálogo. O motor C++ usa IMFMediaEngineEx, Direc
 
 O modo preferencial verifica trechos limitados de uma fonte que permite acesso aleatório. Procura registros dvcC e dvvC no primeiro MiB de moov do MP4 ou no início do MKV (256 KiB). Uma busca inicial por uma assinatura de RPU é informativa. Não há validação de todos os quadros. Os nomes de fontes do complemento servem para ordenar resultados, nunca para criar metadados.
 
-Para **uma única faixa de vídeo HEVC** com perfil 8.1 ou 5, camada base, indicação de RPU e sem camada de melhoria, o Prisma tenta configurar MF_MT_VIDEO_RENDERER_EXTENSION_PROFILE, MF_MT_FORWARD_CUSTOM_NALU e MF_DECODER_FWD_CUSTOM_SEI_DECODE_ORDER. Quando há várias faixas de vídeo, o Prisma evita aplicar um único registro global a todas e procura um perfil já exposto pelo Windows. Use Mais → Faixa de vídeo para trocar manualmente.
+Para **uma única faixa de vídeo HEVC** com perfil 8.1 ou 5, camada base, indicação de RPU e sem camada de melhoria, o Prisma tenta configurar MF_MT_VIDEO_RENDERER_EXTENSION_PROFILE, MF_MT_FORWARD_CUSTOM_NALU e MF_DECODER_FWD_CUSTOM_SEI_DECODE_ORDER. Quando há várias faixas de vídeo, o Prisma evita aplicar um único registro global a todas e procura um perfil já exposto pelo Windows. Use Mais → Faixa de vídeo para trocar manualmente. Em uma faixa HEVC única de perfil 7 com compatibilidade 6, camada base, camada de melhoria e RPU declaradas, com Priorizar Dolby Vision, o Prisma converte os metadados RPU para 8.1 em tempo real e solicita dvhe.08 quando a tela não foi identificada como exclusiva para HDR10. A camada base permanece intacta. A camada de melhoria é descartada na reprodução, inclusive a contribuição visual da FEL. Mais → Diagnóstico mostra a contagem de RPU convertidas. O descritor confirma o pedido ao Windows. Confira a ativação no indicador da tela.
 
-Não altera o original nem converte o filme. O início depende da rede, da leitura dos cabeçalhos e do decodificador. Servidores sem busca por intervalo, URLs de uso único, arquivos com índices distantes ou metadados fora dos limites de leitura podem exigir o modo automático. Não há reconstrução de camada FEL, conversão de perfil 7, criação de Dolby Vision a partir de HDR10 ou garantia de passthrough de áudio. O modo automático não identifica se a tela recorreu silenciosamente a HDR10.
+O arquivo original permanece intacto. O início depende da rede, da leitura dos cabeçalhos e do decodificador. Servidores sem busca por intervalo, URLs de uso único, arquivos com índices distantes ou metadados fora dos limites de leitura podem exigir o modo automático. Não há reconstrução de camada FEL, criação de Dolby Vision a partir de HDR10 ou garantia de passthrough de áudio. O modo automático não identifica se a tela recorreu silenciosamente a HDR10.
 
 ## Controles
 

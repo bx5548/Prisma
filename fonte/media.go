@@ -32,7 +32,7 @@ func (s *mediaSessions) serve(op string, w http.ResponseWriter, r *http.Request)
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		id := fmt.Sprintf("%s/%d.mkv", key(), m.size)
+		id := fmt.Sprintf("%s/%d.%s", key(), m.size, m.ext)
 		s.Lock()
 		if s.sessions == nil {
 			s.sessions = make(map[string]*mediaFile)
@@ -95,6 +95,7 @@ type mediaBlock struct {
 }
 
 type mediaFile struct {
+	ext     string
 	ctx     context.Context
 	cancel  context.CancelFunc
 	client  *http.Client
@@ -148,10 +149,21 @@ func openMedia(ctx context.Context, source string, client *http.Client) (*mediaF
 	}
 	defer resp.Body.Close()
 	data := make([]byte, min(size, mediaPage))
-	if _, err = io.ReadFull(resp.Body, data); err != nil || !bytes.HasPrefix(data, []byte{0x1a, 0x45, 0xdf, 0xa3}) ||
-		!bytes.Contains(data[:min(len(data), 4096)], []byte("matroska")) {
+	if _, err = io.ReadFull(resp.Body, data); err != nil {
 		cancel()
-		return nil, errors.New("not a seekable Matroska file")
+		return nil, err
+	}
+	switch {
+	case bytes.HasPrefix(data, []byte{0x1a, 0x45, 0xdf, 0xa3}) &&
+		bytes.Contains(data[:min(len(data), 4096)], []byte("matroska")):
+		m.ext = "mkv"
+	case len(data) >= 16 && string(data[4:8]) == "ftyp" &&
+		(string(data[8:11]) == "iso" || string(data[8:11]) == "mp4" || string(data[8:12]) == "M4V "):
+		// Keep the spatial audio reader on the same resolved resource as video.
+		m.ext = "mp4"
+	default:
+		cancel()
+		return nil, errors.New("unsupported media container")
 	}
 	m.size = size
 	// Reuse the resolved URL. Reopening an add-on redirect for each range
@@ -289,7 +301,11 @@ func (r mediaReader) ReadAt(p []byte, off int64) (int, error) {
 }
 
 func (m *mediaFile) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "video/x-matroska")
+	if m.ext == "mp4" {
+		w.Header().Set("Content-Type", "video/mp4")
+	} else {
+		w.Header().Set("Content-Type", "video/x-matroska")
+	}
 	reader := io.NewSectionReader(mediaReader{m, r.Context()}, 0, m.size)
-	http.ServeContent(w, r, "movie.mkv", time.Time{}, reader)
+	http.ServeContent(w, r, "movie."+m.ext, time.Time{}, reader)
 }

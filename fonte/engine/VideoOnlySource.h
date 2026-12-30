@@ -5,7 +5,55 @@
 // any video format attributes, and preserve original indices for Start.
 struct VideoOnlySource final : Object<IMFMediaSource> {
     ComPtr<IMFMediaSource> source;
-    explicit VideoOnlySource(IMFMediaSource *s) : source(s) {}
+    bool hideAudio;
+    std::shared_ptr<vision::Conversion> conversion;
+    ComPtr<VisionStream> video;
+    VideoOnlySource(IMFMediaSource *s, bool hide, std::shared_ptr<vision::Conversion> state)
+        : source(s), hideAudio(hide), conversion(state) {}
+    HRESULT wrap(IMFMediaEvent *event, MediaEventType type, IMFMediaEvent **out) {
+        PROPVARIANT v{};
+        CHECK(event->GetValue(&v));
+        ComPtr<IMFMediaStream> original;
+        HRESULT hr = v.vt == VT_UNKNOWN && v.punkVal ? v.punkVal->QueryInterface(IID_PPV_ARGS(&original)) : E_UNEXPECTED;
+        PropVariantClear(&v);
+        CHECK(hr);
+        ComPtr<IMFStreamDescriptor> sd;
+        ComPtr<IMFMediaTypeHandler> handler;
+        GUID major{};
+        CHECK(original->GetStreamDescriptor(&sd));
+        CHECK(sd->GetMediaTypeHandler(&handler));
+        CHECK(handler->GetMajorType(&major));
+        if (major != MFMediaType_Video) return S_OK;
+        if (!video || video->stream.Get() != original.Get()) {
+            video.Attach(new (std::nothrow) VisionStream(original.Get(),conversion));
+            if (!video) return E_OUTOFMEMORY;
+        }
+        GUID ext{};
+        HRESULT status;
+        CHECK(event->GetStatus(&status));
+        CHECK(event->GetExtendedType(&ext));
+        v.vt = VT_UNKNOWN;
+        v.punkVal = video.Get();
+        ComPtr<IMFMediaEvent> replacement;
+        CHECK(MFCreateMediaEvent(type,ext,status,&v,&replacement));
+        CHECK(event->CopyAllItems(replacement.Get()));
+        *out = replacement.Detach();
+        event->Release();
+        return S_OK;
+    }
+    HRESULT process(HRESULT hr, IMFMediaEvent **out) {
+        if (!conversion || FAILED(hr) || !out || !*out) return hr;
+        MediaEventType type;
+        if (SUCCEEDED((*out)->GetType(&type)) && (type==MENewStream || type==MEUpdatedStream)) {
+            hr = wrap(*out,type,out);
+            if (FAILED(hr)) {
+                conversion->error = hr;
+                (*out)->Release();
+                *out = nullptr;
+            }
+        }
+        return hr;
+    }
     STDMETHODIMP QueryInterface(REFIID iid, void **out) override {
         if (iid == __uuidof(IMFMediaEventGenerator)) {
             if (!out)
@@ -16,12 +64,12 @@ struct VideoOnlySource final : Object<IMFMediaSource> {
         }
         return Object<IMFMediaSource>::QueryInterface(iid, out);
     }
-    STDMETHODIMP GetEvent(DWORD flags, IMFMediaEvent **out) override { return source->GetEvent(flags, out); }
+    STDMETHODIMP GetEvent(DWORD flags, IMFMediaEvent **out) override { return process(source->GetEvent(flags, out), out); }
     STDMETHODIMP BeginGetEvent(IMFAsyncCallback *cb, IUnknown *state) override {
         return source->BeginGetEvent(cb, state);
     }
     STDMETHODIMP EndGetEvent(IMFAsyncResult *r, IMFMediaEvent **out) override {
-        return source->EndGetEvent(r, out);
+        return process(source->EndGetEvent(r, out), out);
     }
     STDMETHODIMP QueueEvent(MediaEventType type, REFGUID ext, HRESULT status, const PROPVARIANT *v) override {
         return source->QueueEvent(type, ext, status, v);
@@ -78,6 +126,7 @@ struct VideoOnlySource final : Object<IMFMediaSource> {
     STDMETHODIMP CreatePresentationDescriptor(IMFPresentationDescriptor **out) override {
         if (!out)
             return E_POINTER;
+        if (!hideAudio) return source->CreatePresentationDescriptor(out);
         *out = nullptr;
         ComPtr<IMFPresentationDescriptor> full;
         CHECK(source->CreatePresentationDescriptor(&full));
@@ -88,6 +137,7 @@ struct VideoOnlySource final : Object<IMFMediaSource> {
         }
     }
     STDMETHODIMP Start(IMFPresentationDescriptor *pd, const GUID *format, const PROPVARIANT *pos) override {
+        if (!hideAudio) return source->Start(pd,format,pos);
         if (!pd)
             return E_POINTER;
         ComPtr<IMFPresentationDescriptor> full;

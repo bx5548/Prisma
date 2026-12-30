@@ -1,5 +1,5 @@
 #pragma once
-// A seekable view of the launcher's loopback MKV cache. In particular, an
+// A seekable view of the launcher's loopback media cache. In particular, an
 // index near the end of a large movie must not trigger a sequential download.
 struct RangeStream final : Object<IStream> {
     struct Internet {
@@ -19,7 +19,7 @@ struct RangeStream final : Object<IStream> {
         if (!port || port > 65535 || *end != L'/') return E_INVALIDARG;
         path = end;
         length = wcstoull(wcsrchr(end, L'/') + 1, &end, 10);
-        if (!length || length > INT64_MAX || wcscmp(end, L".mkv")) return E_INVALIDARG;
+        if (!length || length > INT64_MAX || (wcscmp(end, L".mkv") && wcscmp(end, L".mp4"))) return E_INVALIDARG;
         session.h = WinHttpOpen(L"Prisma", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
         if (!session.h) return HRESULT_FROM_WIN32(GetLastError());
         WinHttpSetTimeouts(session.h, 2000, 2000, 5000, 30000);

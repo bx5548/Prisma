@@ -2,6 +2,7 @@
 #include <windows.h>
 #include "Endpoint.h"
 #include "Matroska.h"
+#include "ChannelLayout.h"
 #include <cassert>
 #include <cstdio>
 using namespace sound;
@@ -12,12 +13,44 @@ static void check(const Packer &p, unsigned pc, unsigned pd, size_t size) {
     assert(b.size() == size && le(b, 0) == 0xf872 && le(b, 2) == 0x4e1f && le(b, 4) == pc && le(b, 6) == pd);
 }
 int main() {
+    assert(waveLayout(1) == L"1.0" && waveLayout(2) == L"2.0");
+    assert(waveLayout(6) == L"5.1" && waveLayout(8) == L"7.1");
+    assert(waveLayout(10) == L"7.1.2" && waveLayout(12) == L"7.1.4");
+    assert(waveLayout(14) == L"9.1.4" && waveLayout(16) == L"11.1.4");
+    assert(waveLayout(6, 0x3f) == L"5.1" && waveLayout(6, 0x137) == L"6.0");
+    assert(waveLayout(8, 0x63f) == L"7.1" && waveLayout(8, 0x503f) == L"5.1.2");
+    assert(waveLayout(12, 0x2d63f) == L"7.1.4");
+    assert(mpvLayout("5.1(side)") == L"5.1" && mpvLayout("stereo") == L"2.0");
+    assert(mpvLayout("fl+fr+fc+lfe+bl+br+sl+sr+tfl+tfr") == L"7.1.2");
+    assert(mpvLayout("fl+fr+fc+lfe+bl+br+sl+sr+wl+wr+tfl+tfr+tbl+tbr") == L"9.1.4");
+    assert(mpvLayout("fl+fr+fc+lfe+bl+br+sl+sr+wl+wr+flc+frc+tfl+tfr+tbl+tbr") == L"11.1.4");
+    assert(mpvLayout("11.1.4") == L"11.1.4");
     // Same MKV header over a bounded byte stream and over a chunked GET.
     // An unknown HTTP length must not hide track numbers or languages.
     Bytes header = {0x1a,0x45,0xdf,0xa3,0x80, 0x18,0x53,0x80,0x67,0xff,
                     0x16,0x54,0xae,0x6b,0x99, 0xae,0x97,
                     0xd7,0x81,3, 0x83,0x81,2, 0x86,0x88,'A','_','T','R','U','E','H','D',
                     0x22,0xb5,0x9c,0x83,'e','n','g', 0x1f,0x43,0xb6,0x75,0xff};
+    for (bool withChapters : {false, true}) {
+        Bytes sample = header;
+        if (withChapters)
+            sample.insert(sample.end() - 5, {
+                0x10,0x43,0xa7,0x70,0x97, 0x45,0xb9,0x94,
+                0xb6,0x8a, 0x91,0x81,0, 0x80,0x85,0x85,0x83,'U','m','!',
+                0xb6,0x86, 0x91,0x84,0x59,0x68,0x2f,0x00});
+        sample.resize(128);
+        mkv::File film([&](uint64_t offset, uint8_t *dest, size_t count) {
+            if (offset > sample.size() || count > sample.size() - offset) return false;
+            memcpy(dest, sample.data() + offset, count);
+            return true;
+        }, sample.size());
+        assert(film.open() && film.audio.size() == 1);
+        assert(film.chapters.size() == (withChapters ? 2u : 0u));
+        if (withChapters) {
+            assert(film.chapters[0].start == 0 && film.chapters[0].title == "Um!");
+            assert(film.chapters[1].start == 1.5 && film.chapters[1].title.empty());
+        }
+    }
     header.resize(128);
     for (uint64_t length : {uint64_t(header.size()), uint64_t(INT64_MAX)}) {
         mkv::File file([&](uint64_t offset, uint8_t *dest, size_t count) {

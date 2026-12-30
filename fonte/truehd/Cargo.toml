@@ -9,6 +9,7 @@ crate-type = ["staticlib"]
 
 [dependencies]
 truehd = "=0.9.0"
+dolby_vision = "=3.5.0"
 
 [profile.release]
 overflow-checks = true

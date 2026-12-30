@@ -48,9 +48,16 @@ inline bool hdr10WithoutDolby(const uint8_t *data, size_t size) {
 struct Config {
     int profile = 0, compat = 0;
     bool rpu = false, base = false, enhancement = false;
+    // Request the original dual-layer descriptor only when both layers and RPU are declared.
+    bool dualLayer7() const {
+        return profile == 7 && compat == 6 && base && enhancement && rpu;
+    }
     bool eligible() const {
         return base && rpu && !enhancement &&
                ((profile == 8 && compat == 1) || (profile == 5 && compat == 0));
+    }
+    bool useHdr10Base(bool hdr10Only) const {
+        return hdr10Only && (dualLayer7() || (profile == 8 && eligible()));
     }
 };
 inline uint32_t be(const uint8_t *p) {

@@ -1,5 +1,7 @@
 #pragma once
 #include "Audio.h"
+#include "ChannelLayout.h"
+#include "ObjectSession.h"
 #include <spatialaudioclient.h>
 #include <array>
 
@@ -104,7 +106,7 @@ struct Decoder {
     Queue &queue;
     std::unique_ptr<void, decltype(&prisma_thd_free)> decoder;
     bool synced = false;
-    double nextPts = -1;
+    double nextPts = -1, discardBefore = 0;
     Decoded decoded{};
     Block format;
     Decoder(Codec c, Queue &q, unsigned presentation)
@@ -144,6 +146,9 @@ struct Decoder {
             size_t stride = b.channels * sizeof(float);
             if (!stride || len % stride || len / stride > 48000)
                 return false;
+            // Discard only complete buffers preceding the seek point.
+            if (discardBefore > 0 && pts + (len / stride) / 48000. <= discardBefore)
+                return true;
             b.pts = pts;
             b.pcm.resize(len / stride);
             for (size_t i = 0; i < b.pcm.size(); ++i)
@@ -184,7 +189,9 @@ struct Decoder {
                             for (unsigned c = 0; c < b.channels; ++c)
                                 b.pcm[i][c] += decoded.pcm[ratio * i + k][c] / ratio;
                     nextPts += b.pcm.size() / 48000.;
-                    queue.put(std::move(b));
+                    // Decode pre-roll for metadata without priming playback with stale frames.
+                    if (nextPts >= discardBefore)
+                        queue.put(std::move(b));
                 }
             }
             data += bytes;
@@ -294,12 +301,17 @@ struct StereoSink {
 struct DecodedOutput : Connection {
     std::atomic<float> gain{1};
     std::atomic<unsigned> channels{0}, objects{0};
+    std::wstring layout; // Published once before the first nonzero channels store.
     std::atomic<HRESULT> result{S_OK};
     std::atomic<ULONGLONG> progress{GetTickCount64()};
-    std::atomic<bool> prepared{false};
+    std::atomic<bool> prepared{false}, syncing{false}, syncPause{false};
+    std::atomic<bool> nativeObjects{false};
     std::thread worker, producer;
     Queue queue;
     unsigned presentation;
+    bool bufferSpatial = false, primeMp4 = false;
+    std::wstring language;
+    HRESULT (*openCached)(const wchar_t *, IMFByteStream **) = nullptr;
     explicit DecodedOutput(unsigned mode) : presentation(mode) {}
     ~DecodedOutput() {
         cancel();
@@ -311,12 +323,15 @@ struct DecodedOutput : Connection {
     HRESULT decode(const std::wstring &url, Source src, double target) {
         Input input;
         bool mf = src.codec != Codec::truehd;
-        CHECK(input.open(url, src, target, *this, mf));
+        ComPtr<IMFByteStream> cached;
+        if (openCached) CHECK(openCached(url.c_str(), cached.GetAddressOf()));
+        CHECK(input.open(url, src, target, *this, mf, cached.Get()));
         Decoder sink(src.codec, queue, presentation);
+        if (bufferSpatial) sink.discardBefore = target;
         if (mf)
             CHECK(sink.mediaType(input));
         while (!quit) {
-            if (queue.size() >= 24000) {
+            if (queue.size() >= (bufferSpatial ? 96000u : 24000u)) {
                 Sleep(4);
                 continue;
             }
@@ -327,7 +342,7 @@ struct DecodedOutput : Connection {
         return S_FALSE;
     }
     HRESULT play(IMFMediaEngineEx *engine, const Endpoint &ep) {
-        while (!quit && queue.size() < 4800 && queue.status == S_OK)
+        while (!quit && queue.size() < (bufferSpatial ? 36000u : 4800u) && queue.status == S_OK)
             Sleep(4);
         if (quit)
             return S_FALSE;
@@ -350,6 +365,14 @@ struct DecodedOutput : Connection {
         prepared = true;
         std::vector<Row> rows;
         auto positions = format.layout;
+        unsigned lfe = 0, height = 0;
+        for (unsigned c = 0; c < format.channels; ++c) {
+            auto kind = format.layout[c].kind;
+            lfe += kind == AudioObjectType_LowFrequency;
+            height += kind == AudioObjectType_TopFrontLeft || kind == AudioObjectType_TopFrontRight ||
+                      kind == AudioObjectType_TopBackLeft || kind == AudioObjectType_TopBackRight;
+        }
+        if (!spatial.dynamic) layout = layoutName(format.channels, lfe, height);
         while (!quit && !engine->IsEnded()) {
             if (FAILED(queue.status.load()))
                 return queue.status.load();
@@ -424,6 +447,43 @@ struct DecodedOutput : Connection {
     void start(ComPtr<IMFMediaEngineEx> engine, std::wstring url, Source src, double target, Endpoint ep,
                float volume) {
         gain = volume;
+        if (presentation == 4) {
+            worker = std::thread([this, engine, url, src, ep]() mutable {
+                HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+                if (SUCCEEDED(hr)) {
+                    try {
+                        ObjectSession session;
+                        session.mp4 = primeMp4;
+                        session.prime = primeMp4 || openCached != nullptr;
+                        ComPtr<IMFByteStream> cached;
+                        if (openCached) hr = openCached(url.c_str(), cached.GetAddressOf());
+                        if (SUCCEEDED(hr))
+                            hr = session.open(url, src.index, src.number, ep, language, cached.Get());
+                        if (session.prime && SUCCEEDED(hr)) progress = GetTickCount64();
+                        while (hr == S_OK && !quit && !engine->IsEnded()) {
+                            bool hold = engine->IsPaused() || engine->IsSeeking() ||
+                                        engine->GetReadyState() < MF_MEDIA_ENGINE_READY_HAVE_FUTURE_DATA;
+                            const bool wasReady = session.ready;
+                            const auto prior = session.prior;
+                            if (syncPause && !engine->IsSeeking()) hold = false;
+                            hr = session.tick(engine->GetCurrentTime(), hold, gain.load());
+                            syncing = session.catchingUp;
+                            if (session.prime && !wasReady && session.ready) progress = GetTickCount64();
+                            prepared = session.prime ? session.primed : session.ready;
+                            if (session.advancing) nativeObjects = true;
+                            if (session.ready && !session.pending &&
+                                (hold || (session.advancing && (!session.catchingUp || session.prior > prior))))
+                                progress = GetTickCount64();
+                            Sleep(10);
+                        }
+                    } catch (...) { hr = E_FAIL; }
+                    engine.Reset();
+                    CoUninitialize();
+                }
+                result = hr;
+            });
+            return;
+        }
         producer = std::thread([this, url, src, target] {
             HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
             if (SUCCEEDED(hr)) {

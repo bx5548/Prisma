@@ -1,5 +1,6 @@
 //! One TrueHD access unit per call. Keep the decoder on its owning audio
 //! thread and never propagate a parser panic across the C ABI.
+mod vision;
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use truehd::process::decode::DecodedAccessUnit;

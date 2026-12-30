@@ -83,15 +83,18 @@ struct Input {
     ComPtr<IMFSourceReader> reader;
     Source source;
     HRESULT open(const std::wstring &url, Source track, double target, Connection &connection,
-                 bool decoded = false) {
+                 bool decoded = false, IMFByteStream *cached = nullptr) {
+        if (cached) cache.stream = cached;
         source = track;
         ComPtr<IMFSourceResolver> resolver;
         CHECK(MFCreateSourceResolver(&resolver));
         ComPtr<IUnknown> obj;
         MF_OBJECT_TYPE kind;
-        CHECK(resolver->CreateObjectFromURL(url.c_str(), MF_RESOLUTION_BYTESTREAM | MF_RESOLUTION_READ,
+        if (!cached) {
+            CHECK(resolver->CreateObjectFromURL(url.c_str(), MF_RESOLUTION_BYTESTREAM | MF_RESOLUTION_READ,
                                             nullptr, &kind, &obj));
-        CHECK(obj.As(&cache.stream));
+            CHECK(obj.As(&cache.stream));
+        }
         {
             std::lock_guard<std::mutex> lock(connection.mutex);
             if (connection.quit)

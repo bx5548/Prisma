@@ -46,15 +46,28 @@ int main() {
             assert(!inspect(v.data(), n, mat).eligible());
         auto read = [&]() { return inspect(v.data(), v.size(), mat); };
         assert(read().eligible() && read().profile == 8);
+        assert(read().useHdr10Base(true) && !read().useHdr10Base(false));
         v.back() = 64;
         assert(!read().eligible());
+        assert(!read().useHdr10Base(true));
         v.back() = 0;
         v[v.size() - 3] = 10;
         assert(read().eligible());
+        assert(!read().useHdr10Base(true));
         v[v.size() - 2] = 49;
         assert(!read().eligible());
         v[v.size() - 2] = 55;
         v[v.size() - 3] = 14;
+        assert(!read().dualLayer7());
+        v.back() = 0x60;
+        assert(read().dualLayer7());
+        assert(read().useHdr10Base(true) && !read().useHdr10Base(false));
+        for (int flag : {1, 2, 4}) {
+            v[v.size() - 2] = 55 ^ flag;
+            assert(!read().dualLayer7());
+            assert(!read().useHdr10Base(true));
+        }
+        v[v.size() - 2] = 55;
         assert(!read().eligible());
     }
     uint8_t sample[] = {0, 0, 0, 6, 124, 1, 25, 0, 0, 0};

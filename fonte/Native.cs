@@ -101,6 +101,7 @@ sealed partial class Prisma : Form
     bool announcedDV, announcedHDR;
     string activeUrl;
     int activeVolume;
+    string audioLanguage, audioCodec, savedAudio;
     int audioMode;
     string audioDeviceId = "";
     Panel outputPanel;
@@ -116,6 +117,19 @@ sealed partial class Prisma : Form
         menu.Items.Clear();
         if (opened)
         {
+            if (current.data.duration > 0 && current.chapters.Length > 0)
+            {
+                var chapters = new ToolStripMenuItem("Capítulos");
+                var active = current.chapters.LastOrDefault(c => c.start <= current.data.position);
+                foreach (var chapter in current.chapters)
+                {
+                    var item = new ToolStripMenuItem(TimeText(chapter.start) + "   " + chapter.title.Replace("&", "&&"))
+                        { Checked = chapter == active };
+                    item.Click += (s, e) => engine?.Send(2, chapter.start);
+                    chapters.DropDownItems.Add(item);
+                }
+                menu.Items.Add(chapters);
+            }
             menu.Items.Add("Diagnóstico", null, (s, e) => MessageBox.Show(Diagnostic(), "Prisma · reprodução"));
             menu.Items.Add("Copiar diagnóstico", null, (s, e) => Clipboard.SetText(Diagnostic()));
             var videos = new ToolStripMenuItem("Faixa de vídeo");
@@ -137,8 +151,8 @@ sealed partial class Prisma : Form
             }
             if (outputs.DropDownItems.Count > 0) menu.Items.Add(outputs);
             var modes = new ToolStripMenuItem("Modo de áudio");
-            string[] names = { "Automático (HDMI ou PCM)", "PCM estéreo (libmpv)", "Preferir passthrough HDMI", "Áudio espacial do Windows", "PCM multicanal (libmpv)" };
-            int selected = current.pcmOnly ? 1 : current.preferHDMI ? 2 : current.spatial ? 3 : current.multichannelPCM ? 4 : 0;
+            string[] names = { "Automático (HDMI, espacial ou PCM)", "PCM estéreo (libmpv)", "Preferir passthrough HDMI", "Áudio espacial do Windows", "PCM multicanal (libmpv)", "Fones · Dolby Atmos (Windows)" };
+            int selected = current.headphones ? 5 : current.pcmOnly ? 1 : current.preferHDMI ? 2 : current.spatial ? 3 : current.multichannelPCM ? 4 : 0;
             for (int i = 0; i < names.Length; ++i)
             {
                 int mode = i;
@@ -158,6 +172,16 @@ sealed partial class Prisma : Form
         Popup(options);
     }
     string page, codec = "", title = "";
+    [DllImport("Prisma.Engine.dll")] static extern int CaptionHDR(ref IntPtr output, IntPtr hwnd);
+    [DllImport("Prisma.Engine.dll")] static extern void FreeCaptionOutput(IntPtr output);
+    // Keep the DXGI display probe independent of subtitle visibility and brightness.
+    IntPtr displayProbe;
+    bool DisplayHdrActive()
+    {
+        try { return CaptionHDR(ref displayProbe, cinema.Handle) > 0; }
+        catch (EntryPointNotFoundException) { return false; }
+        catch (DllNotFoundException) { return false; }
+    }
     bool full, ended, opened;
     int token;
     Rectangle previous;
@@ -239,6 +263,9 @@ sealed partial class Prisma : Form
         public string name { get; set; }
         public bool openSubtitles { get; set; }
         public string videoId { get; set; }
+        public string audioLanguage { get; set; }
+        public string audioCodec { get; set; }
+        public string savedAudio { get; set; }
         public CaptionStyle caption { get; set; }
         public bool automatic { get; set; }
         public bool dv { get; set; }
@@ -249,6 +276,9 @@ sealed partial class Prisma : Form
     }
     void Play(Request request)
     {
+        audioLanguage = request.audioLanguage;
+        audioCodec = request.audioCodec;
+        savedAudio = request.savedAudio;
         token = request.token; fav = request.favorite;
         subtitleEnabled = request.openSubtitles;
         caption.Text = "";
@@ -275,6 +305,7 @@ sealed partial class Prisma : Form
         title = request.name;
         heading.Text = title;
         web.Hide(); cinema.Show(); cinema.BringToFront(); screen.Focus();
+        bar.Refresh();
         activeUrl = uri.AbsoluteUri;
         activeVolume = (int)Math.Round(volume.Value * 100);
         announcedDV = request.dv; announcedHDR = request.hdr;
@@ -282,6 +313,8 @@ sealed partial class Prisma : Form
     }
     void StartSession(double start, bool automatic)
     {
+        loading.AccessibleName = "Carregando vídeo e áudio";
+        loading.Show();
         engine?.Stop(); engine = null;
         outputPanel?.Dispose();
         outputPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black };
@@ -290,26 +323,30 @@ sealed partial class Prisma : Form
         screen.Controls.Add(outputPanel);
         outputPanel.Focus();
         rate = 1; speed.Text = "1×";
+        seek.Chapters = Array.Empty<Session.Chapter>();
+        tips.SetToolTip(seek, "");
         seek.Value = 0; elapsed.Text = total.Text = "00:00"; finish.Text = "";
         caption.Hide(); Reveal();
         current = new Session.Frame(); opened = false; ticks = 0; seek.Enabled = false;
+        info.VideoFormat = "";
         info.Text = "Abrindo · Media Foundation + Direct3D 11";
-        engine = new Session(outputPanel.Handle, activeUrl, start, activeVolume / 100.0, automatic, audioMode, audioDeviceId, page);
+        engine = new Session(outputPanel.Handle, activeUrl, start, activeVolume / 100.0, automatic, audioMode, audioDeviceId, page, audioLanguage, audioCodec, savedAudio);
         timer.Interval = 200; timer.Start();
     }
     string Diagnostic()
     {
         var d = current.data;
         var b = new System.Text.StringBuilder();
-        b.AppendLine("Prisma 0.9.14 · Media Foundation / Direct3D 11 / DirectComposition");
+        b.AppendLine("Prisma 0.9.15 · Media Foundation / Direct3D 11 / DirectComposition");
         b.AppendLine("Legendas · " + caption.OutputMode);
         b.AppendLine("Fonte · " + (announcedDV ? (announcedHDR ? "DV + HDR anunciados" : "DV anunciado") : "sem indicação de DV pelo catálogo"));
         b.AppendLine("Vídeo · " + d.width + " × " + d.height + " · Janela " + d.areaW + " × " + d.areaH);
         b.AppendLine("Configuração DV · " + (d.profile > 0 ? "perfil " + d.profile + " · compat. " + d.compat + " · indicador RPU " + (d.rpu != 0 ? "presente" : "ausente") : "não identificada na leitura inicial"));
         if (d.profile != 0) b.AppendLine("Amostra HEVC · " + (d.sample != 0 ? "assinatura RPU encontrada" : "inconclusiva"));
         b.AppendLine("Descritor MF · " + (d.signaled == -10 ? "Base HDR10 solicitada · PQ / BT.2020" : d.signaled > 0 ? "dvhe." + d.signaled.ToString("00") + " · NAL 62 solicitado" : "automático"));
+        if (current.conversion != "") b.AppendLine(current.conversion);
         b.AppendLine("Áudio · " + (d.audio == 1 ? "detectado" : "não detectado") + " · volume " + activeVolume + "%");
-        b.AppendLine("Preferência · " + (current.pcmOnly ? "PCM estéreo" : current.preferHDMI ? "Passthrough HDMI" : current.spatial ? "Espacial Windows" : current.multichannelPCM ? "PCM multicanal" : "Automático (HDMI ou PCM)"));
+        b.AppendLine("Preferência · " + (current.headphones ? "Fones · Dolby Atmos (Windows)" : current.pcmOnly ? "PCM estéreo" : current.preferHDMI ? "Passthrough HDMI" : current.spatial ? "Espacial Windows" : current.multichannelPCM ? "PCM multicanal" : "Automático (HDMI, espacial ou PCM)"));
         b.AppendLine("Modo · " + current.sound + (current.route == "" ? "" : " · " + current.route));
         if (current.endpoint != "") b.AppendLine("Saída · " + current.endpoint + (current.chosenOutput == 0 ? " · automática" : " · manual"));
         foreach (var t in current.tracks) b.AppendLine((t.selected ? "▶ " : "  ") + (t.type == 1 ? "Vídeo " : "Áudio ") + t.text);
@@ -389,16 +426,25 @@ sealed partial class Prisma : Form
         if (current.failure != "") { string message = current.failure; opened = false; CloseVideo(message); return; }
         if (!current.ready)
         {
-            if (current.fallback != "") info.Text = current.fallback;
+            if (current.fallback != "") { info.VideoFormat = ""; info.Text = current.fallback; }
             return;
         }
         var d = current.data;
         if (d.ended != 0) { ended = true; CloseVideo(null); return; }
+        loading.Visible = d.waiting != 0 || current.audioHoldSeconds != 0;
+        if (loading.Visible)
+            loading.AccessibleName = current.audioHoldSeconds != 0 ? "Preparando áudio" : "Carregando vídeo";
         bool playing = d.paused == 0;
-        codec = d.width + " × " + d.height + (d.signaled == -10 ? " · HDR10 solicitado" : d.signaled > 0 ? " · DV " + d.signaled + " solicitado" : " · Automático");
+        string format = d.signaled == -10 ? "HDR10" : d.signaled > 0 ? "Dolby Vision" : current.videoFormat;
+        if (!string.IsNullOrEmpty(format) && !DisplayHdrActive()) format = "";
+        string resolution = d.width + " × " + d.height;
+        codec = resolution + (format == "" ? "" : " · " + format);
         if (!opened) { opened = true; Report(null); }
         SetThreadExecutionState(playing ? 0x80000003u : 0x80000000u);
         pause.Text = playing ? "\uE769" : "\uE768";
+        if (seek.Chapters != current.chapters) tips.SetToolTip(seek, "");
+        seek.Chapters = current.chapters;
+        seek.Duration = d.duration;
         seek.Enabled = d.duration > 0;
         if (!seek.Dragging) {
             seek.Value = seek.Enabled ? d.position / d.duration : 0;
@@ -410,9 +456,14 @@ sealed partial class Prisma : Form
             !playing ? "Em pausa" : seek.Enabled ?
             "Termina às " + DateTime.Now.AddSeconds(Math.Max(0,d.duration - d.position)/rate).ToString("HH:mm") : "";
         string note = current.warning != "" ? current.warning : current.fallback;
+        info.VideoFormat = subtitleStatus != "" || current.audioHoldSeconds != 0 || d.waiting != 0 ? "" : format;
+        string playbackAudio = VideoInfo.PlaybackAudio(current.sound);
+        info.SetAudio(playbackAudio, current.tracks.FirstOrDefault(t => t.type == 2 && t.selected)?.text ?? "");
         info.Text = subtitleStatus != "" ? subtitleStatus : current.audioHoldSeconds != 0 ? "Preparando faixa de áudio…" :
             d.waiting != 0 ? "Carregando…" :
-            codec + (current.sound == "" ? "" : "   ·   " + current.sound) + (note == "" ? "" : "   ·   " + note);
+            resolution + (playbackAudio == "" ? "" : "   ·   " + playbackAudio) + (note == "" ? "" : "   ·   " + note);
+        string fullInfo = (info.VideoFormat == "" ? "" : info.VideoFormat + " · ") + info.Text;
+        if (tips.GetToolTip(info) != fullInfo) tips.SetToolTip(info, fullInfo);
         var position = TimeSpan.FromSeconds(d.position - subtitleDelay);
         while (nextCue > 0 && captions[nextCue - 1].end > position) nextCue--;
         while (nextCue < captions.Count && captions[nextCue].end <= position) nextCue++;
@@ -436,9 +487,12 @@ sealed partial class Prisma : Form
     }
     void CloseVideo(string error)
     {
+        loading.Hide();
         timer.Stop();
         ResetSubtitles(); menu.Close();
         caption.ResetOutput();
+        if (displayProbe != IntPtr.Zero) FreeCaptionOutput(displayProbe);
+        displayProbe = IntPtr.Zero;
         SetThreadExecutionState(0x80000000);
         try { Report(error, true); } catch { }
         token = 0;
@@ -448,6 +502,9 @@ sealed partial class Prisma : Form
         current = new Session.Frame();
         opened = false; ended = false; codec = "";
         idleTimer.Stop(); RestorePointer();
-        bar.Show(); cinema.Hide(); web.Show(); web.Focus();
+        // Clear the layered strip's cached title before the next playback.
+        title = heading.Text = "";
+        if (bar.Visible) heading.Refresh();
+        cinema.Hide(); bar.Show(); web.Show(); web.Focus();
     }
 }

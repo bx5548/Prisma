@@ -120,10 +120,8 @@ sealed partial class Prisma
             Region = clip;
             Invalidate();
         }
-        [DllImport("Prisma.Engine.dll")] static extern int CaptionHDR(ref IntPtr output, IntPtr hwnd);
         [DllImport("Prisma.Engine.dll")] static extern int DrawCaptionHDR(IntPtr output, IntPtr hwnd,
             IntPtr pixels, int stride, int width, int height, int nits);
-        [DllImport("Prisma.Engine.dll")] static extern void FreeCaptionOutput(IntPtr output);
         IntPtr output;
         bool hdr, failed;
         public string OutputMode { get; private set; } = "aguardando legenda";

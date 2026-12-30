@@ -5,9 +5,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 )
+
+var uiPID atomic.Uint32
 
 func ptr(s string) *uint16 { p, _ := syscall.UTF16PtrFromString(s); return p }
 func launch(s string) error {
@@ -15,6 +18,8 @@ func launch(s string) error {
 	cmd.Dir = dir
 	e := cmd.Start()
 	if e == nil {
+		uiPID.Store(uint32(cmd.Process.Pid))
+		defer uiPID.Store(0)
 		// Pass the launcher's foreground permission to the process that owns the window.
 		syscall.NewLazyDLL("user32.dll").NewProc("AllowSetForegroundWindow").Call(uintptr(cmd.Process.Pid))
 		e = cmd.Wait()
@@ -27,6 +32,36 @@ func launch(s string) error {
 func alert(s string) {
 	syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(ptr(s))), uintptr(unsafe.Pointer(ptr("Prisma"))), 16)
 }
+// Only use a visible, unowned window from this launcher's WinForms process.
+func pickerOwner() uintptr {
+	pid := uiPID.Load()
+	if pid == 0 {
+		return 0
+	}
+	user := syscall.NewLazyDLL("user32.dll")
+	next := user.NewProc("FindWindowExW")
+	process := user.NewProc("GetWindowThreadProcessId")
+	visible := user.NewProc("IsWindowVisible")
+	window := user.NewProc("GetWindow")
+	var hwnd uintptr
+	for {
+		hwnd, _, _ = next.Call(0, hwnd, 0, 0)
+		if hwnd == 0 {
+			return 0
+		}
+		var id uint32
+		process.Call(hwnd, uintptr(unsafe.Pointer(&id)))
+		if id != pid {
+			continue
+		}
+		shown, _, _ := visible.Call(hwnd)
+		owner, _, _ := window.Call(hwnd, 4) // GW_OWNER
+		if shown != 0 && owner == 0 {
+			return hwnd
+		}
+	}
+}
+
 func pick() string {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -59,6 +94,7 @@ func pick() string {
 		R, Ex                          uint32
 	}
 	d.Size = uint32(unsafe.Sizeof(d))
+	d.Owner = pickerOwner()
 	d.File = &buf[0]
 	d.N = 32768
 	d.Filter = &filter[0]

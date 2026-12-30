@@ -1,6 +1,7 @@
 #pragma once
 #include "mpv/client.h"
 #include "Endpoint.h"
+#include "ChannelLayout.h"
 #include <mferror.h>
 #include <algorithm>
 #include <cmath>
@@ -391,7 +392,7 @@ struct MpvAudio {
                     auto channels = integer("audio-out-params/channel-count");
                     auto hz = integer("audio-out-params/samplerate");
                     if (!encoded && channels > 0)
-                        status += L" · " + std::to_wstring(channels) + L" canais";
+                        status += L" · " + mpvLayout(get("audio-out-params/channels"), channels);
                     if (hz > 0)
                         status += L" · " + std::to_wstring(hz) + L" Hz";
                     detail = exclusive ? L"WASAPI exclusivo" : L"WASAPI compartilhado";
@@ -412,7 +413,11 @@ struct MpvAudio {
                         auto input = get("audio-params/channels");
                         auto output = get("audio-out-params/channels");
                         if (!input.empty() && !output.empty())
-                            detail += L" · PCM " + wide(input) + L" → " + wide(output);
+                            {
+                                auto from = mpvLayout(input), to = mpvLayout(output, channels);
+                                detail += L" · PCM " + (from.empty() ? wide(input) : from) +
+                                          L" → " + (to.empty() ? wide(output) : to);
+                            }
                     }
                     ready = true;
                 }

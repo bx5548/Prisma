@@ -168,11 +168,21 @@
     .shelf-head h2 { margin: 0 }
     .shelf-head button {
       border-radius: 50%;
-      font-size: 24px;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
       padding: 0;
       width: 34px;
       height: 34px;
-      line-height: 26px;
+    }
+    .shelf-head svg {
+      width: 18px;
+      height: 18px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
     }
     .rail {
       display: flex;
@@ -668,7 +678,7 @@
         if (key === "x") return panel.querySelector(".del")?.click();
         if (key === "menu") return panel.querySelector(".primary")?.click();
       } else {
-        if (key === "lb" || key === "rb") return go((tab + (key === "lb" ? 3 : 1)) % 4);
+        if (key === "lb" || key === "rb") return go((tab + (key === "lb" ? 4 : 1)) % 5);
         if (key === "b") {
           if ($("#back")) return $("#back").click();
           if (tab) return go(0);
@@ -748,7 +758,7 @@
       root.innerHTML = html;
       scrollTo(0, 0);
       $("nav").replaceChildren();
-      ["Início", "Explorar", "Biblioteca", "Complementos"].forEach((s, i) =>
+      ["Início", "Explorar", "Biblioteca", "Complementos", "Configurações"].forEach((s, i) =>
         btn($("nav"), s, () => go(i), tab == i ? "active" : ""),
       );
       if (document.body.classList.contains("pad")) aim($("#back") || $("nav .active"));
@@ -756,7 +766,7 @@
     }
     function go(i = tab) {
       tab = i;
-      [home, explore, library, settings][i]();
+      [home, explore, library, addonsPage, settings][i]();
     }
     const cinemeta = "https://v3-cinemeta.strem.io";
     const tmdb = "https://tmdb.elfhosted.com/pt-BR";
@@ -886,7 +896,8 @@
         </section>
         <div class="panel row"><input id="link" class="grow" placeholder="Cole um link HTTPS direto de vídeo"><button id="url">Abrir link</button></div>
         ${rows.map(([id,label]) => `<section><div class="row shelf-head"><h2 class="grow">${label}</h2><small id="${id}-source"></small>
-          <button aria-label="Anteriores em ${label}" hidden>‹</button><button aria-label="Próximos em ${label}" hidden>›</button></div>
+          <button aria-label="Anteriores em ${label}" hidden><svg aria-hidden="true" viewBox="0 0 18 18"><path d="M12 3 6 9 12 15"/></svg></button>
+          <button aria-label="Próximos em ${label}" hidden><svg aria-hidden="true" viewBox="0 0 18 18"><path d="M6 3 12 9 6 15"/></svg></button></div>
           <div class="rail" id="${id}" aria-live="polite"></div></section>`).join("")}`);
       const observer = new ResizeObserver(entries => {
         for (const {target} of entries) target.onscroll();
@@ -1026,13 +1037,31 @@
       $("#resetCaption").onclick = () => { delete db.caption; preview(); save(); };
       preview();
     }
-    async function settings() {
-      let n = view(
-        '<h2>Complementos</h2><p>Instale somente serviços de confiança. Os complementos recebem suas buscas ou identificadores de títulos. As URLs ficam salvas neste PC.</p><div class="row"><input id="manifest" class="grow" placeholder="https://…/manifest.json"><button id="install">Instalar</button></div><div id="addons"></div><h2>Reprodução</h2><div class="panel"><span class="eyebrow">PRISMA 0.9.14 · WINDOWS</span><h3>Player integrado · Direct3D 11</h3><label>Modo de abertura <select id="opening"><option value="dv">Priorizar Dolby Vision</option><option value="auto">Automático do Media Foundation</option></select></label><p>Para vídeos HEVC compatíveis, o Prisma lê o cabeçalho e solicita o perfil Dolby Vision antes da reprodução. Se a abertura falhar, tenta novamente em modo automático. A preferência vale para o próximo vídeo.</p><p>Prioridade de fontes anunciadas • Dolby Vision → Dolby Vision + HDR → HDR → demais. Durante o filme, abra Mais → Diagnóstico para conferir a faixa e a resolução. O modo de saída depende dos codecs, da fonte e do monitor.</p><p>Áudio · O modo automático prioriza o áudio espacial ativo no Windows. Em Mais, escolha a saída e o modo de áudio. Para enviar a faixa à soundbar, prefira passthrough HDMI com volume do Prisma em 100% e velocidade 1×. Ajuste o volume no receptor. Pressione A para conferir a saída e escolher a faixa.</p><p>Espaço para pausar · ← e → para saltar 10 s · F11 para tela cheia em todo o Prisma · Esc para sair da tela cheia ou voltar.</p></div>',
+    function settings() {
+      view(
+        '<h2>Reprodução</h2><div class="panel"><span class="eyebrow">PRISMA 0.9.15 · WINDOWS</span><h3>Player integrado · Direct3D 11</h3><label>Modo de abertura <select id="opening"><option value="dv">Priorizar Dolby Vision</option><option value="auto">Automático do Media Foundation</option></select></label><div class="row" style="margin-top:16px"><label>Idioma padrão do áudio <select id="audioLanguage"></select></label><label>Codec de áudio padrão <select id="audioCodec"></select></label></div><p>A última faixa escolhida para cada filme ou episódio tem prioridade. Se ela não estiver disponível, o Prisma busca o idioma preferido e depois o codec. Sem correspondência, usa a faixa padrão do vídeo.</p><p>Para vídeos HEVC compatíveis, o Prisma lê o cabeçalho e solicita o perfil Dolby Vision antes da reprodução. Se a abertura falhar, tenta novamente em modo automático. A preferência vale para o próximo vídeo.</p><p>Prioridade de fontes anunciadas • Dolby Vision → Dolby Vision + HDR → HDR → demais. Durante o filme, abra Mais → Diagnóstico para conferir a faixa e a resolução. O modo de saída depende dos codecs, da fonte e do monitor.</p><p>Áudio · O modo automático prioriza o áudio espacial ativo no Windows. Em Mais, escolha a saída e o modo de áudio. Para enviar a faixa à soundbar, prefira passthrough HDMI com volume do Prisma em 100% e velocidade 1×. Ajuste o volume no receptor. Pressione A para conferir a saída e escolher a faixa.</p><p>Espaço para pausar · ← e → para saltar 10 s · F11 para tela cheia em todo o Prisma · Esc para sair da tela cheia ou voltar.</p></div>',
       );
       captionSettings();
       $("#opening").value=db.automatic?"auto":"dv";
       $("#opening").onchange=e=>{db.automatic=e.target.value==="auto";save();};
+      const choices = {
+        audioLanguage: [["","Automático"],["pt|por","Português"],["en|eng","Inglês"],
+          ["es|spa","Espanhol"],["fr|fra|fre","Francês"],["de|deu|ger","Alemão"],
+          ["it|ita","Italiano"],["ja|jpn","Japonês"],["ko|kor","Coreano"],
+          ["zh|zho|chi","Chinês"],["ru|rus","Russo"],["hi|hin","Hindi"]],
+        audioCodec: [["","Automático"],["TRUEHD","Dolby TrueHD"],["E-AC-3","Dolby Digital Plus"],
+          ["AC-3","Dolby Digital"],["DTS-HD","DTS-HD"],["DTS","DTS"],
+          ...["AAC","FLAC","Opus","MP3","PCM"].map(c=>[c.toUpperCase(),c])]
+      };
+      for (const [key, options] of Object.entries(choices)) {
+        const field = document.getElementById(key);
+        field.innerHTML = opt(options);
+        field.value = db[key] || "";
+        field.onchange = () => { db[key] = field.value; save(); };
+      }
+    }
+    async function addonsPage() {
+      let n = view('<h2>Complementos</h2><p>Instale somente serviços de confiança. Os complementos recebem suas buscas ou identificadores de títulos. As URLs ficam salvas neste PC.</p><div class="row"><input id="manifest" class="grow" placeholder="https://…/manifest.json"><button id="install">Instalar</button></div><div id="addons"></div>');
       $("#install").onclick = async () => {
         let u = web(
           $("#manifest")
@@ -1045,14 +1074,14 @@
         if (!m.id || !m.resources) throw Error("Manifesto inválido");
         if (!db.addons.includes(u)) db.addons.push(u);
         save();
-        if (n == screenId) settings();
+        if (n == screenId) addonsPage();
       };
       for (const [u, label] of defaults) {
         if (db.addons.includes(u)) continue;
         btn($("#addons"), "＋ " + label, () => {
           db.addons.push(u);
           save();
-          settings();
+          addonsPage();
         });
       }
       for (let u of db.addons) {
@@ -1064,7 +1093,7 @@
         btn(el, "Remover", () => {
           db.addons = db.addons.filter((a) => a != u);
           save();
-          settings();
+          addonsPage();
         });
         if (defaults.has(u)) el.firstChild.textContent = defaults.get(u);
         if (u === opensubs) {
@@ -1593,6 +1622,11 @@
       }
       if (!playing || data.token !== playing.token) return;
       const {x} = playing;
+      if (data.savedAudio) {
+        db.audioTracks = [{id:x.id, track:data.savedAudio}, ...db.audioTracks.filter(y=>y.id!==x.id)];
+        save();
+        return;
+      }
       if (typeof data.favorite === "boolean") {
         db.favs = db.favs.filter(y=>y.id!==x.id);
         if (data.favorite) db.favs.unshift(x);
@@ -1631,6 +1665,8 @@
       const token = ++serial;
       playing = { x, token, list:$("#sources"), scroll:scrollY, focus:document.activeElement };
       window.chrome.webview.postMessage({
+        audioLanguage:db.audioLanguage, audioCodec:db.audioCodec,
+        savedAudio:db.audioTracks.find(y=>y.id===x.id)?.track,
         action:"play",caption:db.caption,token,name:x.name,automatic:!!db.automatic,dv:!!x.dv,hdr:!!x.hdr,favorite:db.favs.some(y=>y.id===x.id),
         url:x.local ? "" : web(x.url), id:x.local ? x.id : "",
         openSubtitles:db.addons.includes(opensubs), videoId:getOrigin(x)?.episode || "",
@@ -1647,6 +1683,7 @@
         addons: [manifest(cinemeta)],
         history: [],
         pos: {},
+        audioTracks: [],
         favs: [],
         ...sys.data,
       };

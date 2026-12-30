@@ -16,7 +16,7 @@ static HRESULT openVideo(Player &p, HWND win, LPCWSTR url, double start, double 
         view.Attach(new RangeStream);
         ComPtr<IMFByteStream> stream;
         if (SUCCEEDED(view->init(url)) && SUCCEEDED(MFCreateMFByteStreamOnStream(view.Get(), &stream)))
-            probeAudio(stream.Get(), p.mkvAudio);
+            probeAudio(stream.Get(), p.mkvAudio, p.chapters, p.hdr10, true);
     }
     p.devices = sound::endpoints();
     auto option = [&](const char *key, std::string value) {
@@ -146,12 +146,29 @@ static HRESULT pollVideo(Player &p, Snapshot &s) {
         api.free(v);
         return result;
     };
+    if (p.videoFormat.empty() && (p.hdr10 ||
+        (read("video-params/gamma") == "pq" && read("video-params/primaries") == "bt.2020")))
+        p.videoFormat = L"HDR10";
     auto format = read("audio-out-params/format");
     if (!format.empty()) {
         p.mode = format.find("spdif") != std::string::npos ? L"Passthrough HDMI · libmpv" : L"PCM · libmpv";
+        if (format.find("spdif") == std::string::npos) {
+            auto layout = sound::mpvLayout(read("audio-out-params/channels"),
+                                           unsigned(number("audio-out-params/channel-count")));
+            if (!layout.empty()) p.mode += L" · " + layout;
+        }
         p.detail = sound::wide(read("current-ao") + " · " + format);
+        if (p.headphones) p.detail += L" · vídeo libmpv, sem objetos nativos";
     }
     if (p.tracks.empty()) {
+        p.chapters.clear();
+        int chapters = int(std::min(1024., number("chapter-list/count")));
+        for (int i = 0; i < chapters; ++i) {
+            auto key = "chapter-list/" + std::to_string(i) + "/";
+            double start;
+            if (api.get_property(h, (key + "time").c_str(), MPV_FORMAT_DOUBLE, &start) >= 0)
+                p.chapters.push_back({start, read(key + "title")});
+        }
         int count = int(number("track-list/count"));
         for (int i = 0; i < count; ++i) {
             auto key = "track-list/" + std::to_string(i) + "/";
@@ -167,6 +184,16 @@ static HRESULT pollVideo(Player &p, Snapshot &s) {
                 t.name = sound::wide(read(key + "codec") + " " + read(key + "title"));
             p.addTrack(std::move(t));
         }
+        if (p.restoreTrack < 0) {
+            int choice = p.preferredIndex(-1);
+            if (choice >= 0 && p.tracks[choice].aid != int(number("aid")))
+                api.set_property_string(h, "aid", std::to_string(p.tracks[choice].aid).c_str());
+        }
+    }
+    if (p.selectingAudio) {
+        if (api.set_property_string(h, "pause", "no") < 0) return E_FAIL;
+        p.selectingAudio = false;
+        s.paused = 0;
     }
     int aid = int(number("aid")), vid = int(number("vid"));
     for (auto &t : p.tracks)
@@ -213,7 +240,7 @@ static HRESULT videoCommand(Player &p, int op, double value) {
         p.manual = int(value);
         return videoAudio(p);
     case 7:
-        if (value > 4) return E_INVALIDARG;
+        if (value > 5) return E_INVALIDARG;
         p.setMode(int(value));
         return videoAudio(p);
     }

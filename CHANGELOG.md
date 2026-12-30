@@ -1,5 +1,19 @@
 # Histórico de versões
 
+## 0.9.15 · 30 de dezembro de 2026
+
+### Reprodução e HDR
+
+- Em telas que anunciam HDR10 sem Dolby Vision, o modo Priorizar Dolby Vision solicita a base HDR10 para vídeos HEVC compatíveis dos perfis 7 e 8.1. O perfil 5 continua sem conversão para HDR10.
+- Em telas Dolby Vision, o Prisma pode converter metadados RPU de perfil 7 compatível para 8.1 durante a reprodução. A camada de melhoria FEL não é reconstruída.
+- Os selos HDR10 e Dolby Vision dependem do HDR ativo no Windows. O selo Atmos fica oculto na saída PCM. No HDMI, a decodificação deve ser confirmada no receptor.
+
+### Áudio e interface
+
+- Melhorias na seleção de áudio para HDMI, fones com áudio espacial e PCM multicanal, com identificação dos canais de saída.
+- Novo indicador animado de carregamento de vídeo e áudio, botão de voltar translúcido no canto superior esquerdo e correção do título anterior ao trocar de filme.
+- Setas de navegação centralizadas nos botões da tela inicial.
+
 ## 0.9.14 · 27 de dezembro de 2026
 
 ### Legendas PT-BR e HDR

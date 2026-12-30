@@ -119,6 +119,35 @@ func TestMediaRetryMissingSuffix(t *testing.T) {
 	}
 }
 
+func TestMP4SharedAudioAndVideo(t *testing.T) {
+	data := []byte("\x00\x00\x00\x10ftypisom\x00\x00\x00\x01")
+	var requests atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Range", "bytes 0-15/16")
+		w.WriteHeader(http.StatusPartialContent)
+		w.Write(data)
+	}))
+	defer srv.Close()
+	m, err := openMedia(context.Background(), srv.URL, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.cancel()
+	for i := 0; i < 2; i++ {
+		r := httptest.NewRequest("GET", "/movie.mp4", nil)
+		r.Header.Set("Range", "bytes=4-11")
+		w := httptest.NewRecorder()
+		m.ServeHTTP(w, r)
+		if w.Code != 206 || w.Header().Get("Content-Type") != "video/mp4" || w.Body.String() != "ftypisom" {
+			t.Fatal("invalid MP4 response", w.Code, w.Header())
+		}
+	}
+	if requests.Load() != 1 {
+		t.Fatal("readers did not share the MP4 header")
+	}
+}
+
 func TestMediaRejectsUnsupportedSources(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/no-range" {

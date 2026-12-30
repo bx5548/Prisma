@@ -16,6 +16,10 @@ struct Track {
     bool primary = true;
     sound::Features features;
 };
+struct Chapter {
+    double start;
+    std::string title;
+};
 struct Node {
     uint64_t id, data, end;
 };
@@ -81,7 +85,7 @@ struct File {
     }
     void track(Node entry) {
         Track t;
-        uint64_t kind = 0;
+        uint64_t kind = 0, transfer = 0, primaries = 0;
         bool encoded = false;
         std::string id;
         children(entry, [&](Node f) {
@@ -103,6 +107,15 @@ struct File {
                 break;
             case 0x6d80:
                 encoded = true;
+                break;
+            case 0xe0: // Video / Colour
+                children(f, [&](Node v) {
+                    if (v.id == 0x55b0)
+                        children(v, [&](Node colour) {
+                            if (colour.id == 0x55ba) transfer = num(colour);
+                            if (colour.id == 0x55bb) primaries = num(colour);
+                        });
+                });
                 break;
             case 0xe1:
                 children(f, [&](Node a) {
@@ -127,6 +140,10 @@ struct File {
         });
         if (!t.number)
             return;
+        if (kind == 1) {
+            ++videoCount;
+            hdr10 = videoCount == 1 && transfer == 16 && primaries == 9;
+        }
         if (kind != 2 || audio.size() >= 256)
             return;
         t.codecId = id;
@@ -148,6 +165,34 @@ struct File {
             t.language.clear();
         audio.push_back(t);
     }
+    unsigned videoCount = 0;
+    bool hdr10 = false;
+    std::vector<Chapter> chapters;
+    void readEdition(Node edition) {
+        bool skip = false;
+        children(edition, [&](Node atom) {
+            if ((atom.id == 0x45bd || atom.id == 0x45dd) && num(atom))
+                skip = true; // Hidden or ordered edition
+            if (skip || atom.id != 0xb6 || chapters.size() >= 1024)
+                return;
+            Chapter chapter{-1, {}};
+            bool visible = true;
+            children(atom, [&](Node field) {
+                if (field.id == 0x91 && field.end > field.data && field.end - field.data <= 8)
+                    chapter.start = num(field) / 1e9;
+                if ((field.id == 0x98 && num(field)) || (field.id == 0x4598 && !num(field)) || field.id == 0x6e67)
+                    visible = false;
+                if (field.id == 0x80 && chapter.title.empty())
+                    children(field, [&](Node display) {
+                        if (display.id == 0x85)
+                            chapter.title = str(display);
+                    }, 16);
+            }, 64);
+            if (visible && chapter.start >= 0)
+                chapters.push_back(chapter);
+        });
+        if (skip) chapters.clear();
+    }
     bool open() {
         Node e;
         if (!node(0, end, e) || e.id != 0x1a45dfa3 || !node(e.end, end, e) || e.id != 0x18538067)
@@ -162,6 +207,11 @@ struct File {
             }
             if (e.end - e.data > 4194304)
                 continue;
+            if (e.id == 0x1043a770)
+                children(e, [&](Node edition) {
+                    if (edition.id == 0x45b9 && chapters.empty())
+                        readEdition(edition);
+                }, 32);
             if (e.id == 0x1654ae6b)
                 children(
                     e,
