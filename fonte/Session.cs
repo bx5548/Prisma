@@ -239,6 +239,7 @@ internal sealed class Session
                                 if (cmd.Item1 == 6 && cmd.Item2 >= 0 && cmd.Item2 < outputIds.Length)
                                     deviceId = outputIds[(int)cmd.Item2];
                                 int result = PR_Command(p, cmd.Item1, cmd.Item2);
+                                if (unchecked((uint)result) == 0x8004A701) { hr = result; break; }
                                 if (cmd.Item1 == 2 && unchecked((uint)result) == 0xC00D36EE &&
                                     source != null && cached == null)
                                 {
@@ -253,6 +254,7 @@ internal sealed class Session
                                 warning = result < 0 ? "Comando indisponível · " + result.ToString("X8") : "";
                                 cycle = 0;
                             }
+                            if (hr < 0) break;
                             if (pendingAudio >= 0)
                             {
                                 // A device error may force a reopen during the switch.
@@ -262,6 +264,7 @@ internal sealed class Session
                                 for (int i = 0; i <= pendingAudio; ++i)
                                     if (tracks[i].type == 2) ++selectedAudio;
                                 int result = PR_Command(p, 5, pendingAudio);
+                                if (unchecked((uint)result) == 0x8004A701) { hr = result; break; }
                                 warning = result < 0 ? "Faixa de áudio indisponível · " + result.ToString("X8") : "";
                                 cycle = 0;
                             }
@@ -290,6 +293,11 @@ internal sealed class Session
                 if (closed) return;
                 if (reopen) { pass--; continue; }
                 uint code = unchecked((uint)hr);
+                if (code == 0x8004A701)
+                {
+                    latest = new Frame { failure = "TrueHD HDMI interrompido · confira a saída exclusiva e a conexão da soundbar. PCM desativado nesta reprodução." };
+                    return;
+                }
                 bool busy = code == 0xC00D4E85 || code == 0x8889000A;
                 if (useMpv && !busy)
                 {

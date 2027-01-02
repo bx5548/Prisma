@@ -5,7 +5,15 @@ namespace sound {
 struct ObjectSession {
     ComPtr<IMFMediaSource> source;
     ComPtr<IMFMediaSession> session;
-    ComPtr<IMFSimpleAudioVolume> volume;
+    // Priming and seeking must not persist silence in the Windows mixer.
+    ComPtr<IMFAudioStreamVolume> volume;
+    HRESULT streamGain(float value) {
+        UINT32 count = 0;
+        CHECK(volume->GetChannelCount(&count));
+        if (!count || count > 128) return MF_E_INVALIDMEDIATYPE;
+        std::vector<float> levels(count, value);
+        return volume->SetAllVolumes(count, levels.data());
+    }
     ComPtr<IMFClock> clock;
     bool mp4 = false, prime = false, primed = false;
     ULONGLONG verifyUntil = 0;
@@ -182,7 +190,7 @@ struct ObjectSession {
         CHECK(type->GetGUID(MF_MT_SUBTYPE, &sub));
         if (sub != MFAudioFormat_Float_SpatialObjects)
             return MF_E_INVALIDMEDIATYPE;
-        CHECK(MFGetService(session.Get(), MR_POLICY_VOLUME_SERVICE, IID_PPV_ARGS(volume.ReleaseAndGetAddressOf())));
+        CHECK(MFGetService(session.Get(), MR_STREAM_VOLUME_SERVICE, IID_PPV_ARGS(volume.ReleaseAndGetAddressOf())));
         CHECK(session->GetClock(clock.ReleaseAndGetAddressOf()));
         ready = true;
         return S_OK;
@@ -226,7 +234,8 @@ struct ObjectSession {
         if (prime && !primed) {
             if (pending) return S_OK;
             if (!running) {
-                CHECK(volume->SetMasterVolume(0));
+                CHECK(streamGain(0));
+                lastGain = 0;
                 PROPVARIANT pos{};
                 pos.vt = VT_I8;
                 pos.hVal.QuadPart = LONGLONG(position * 1e7);
@@ -265,7 +274,7 @@ struct ObjectSession {
             if (hold) gain = 0;
         }
         if (gain != lastGain) {
-            CHECK(volume->SetMasterVolume(gain));
+            CHECK(streamGain(gain));
             lastGain = gain;
         }
         if (pending)

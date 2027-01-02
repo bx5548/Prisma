@@ -161,6 +161,7 @@ sealed partial class Prisma : Form
                 modes.DropDownItems.Add(item);
             }
             menu.Items.Add(modes);
+            menu.Items.Add("Restaurar volume zerado do Prisma no mixer (25%)", null, (s, e) => engine?.Send(9));
             menu.Items.Add("Reabrir em modo automático", null, (s, e) => StartSession(current.data.position, true));
             menu.Items.Add("Reabrir com prioridade Dolby Vision", null, (s, e) => StartSession(current.data.position, false));
         }
@@ -337,7 +338,7 @@ sealed partial class Prisma : Form
     {
         var d = current.data;
         var b = new System.Text.StringBuilder();
-        b.AppendLine("Prisma 0.9.15 · Media Foundation / Direct3D 11 / DirectComposition");
+        b.AppendLine("Prisma 0.9.16 · Media Foundation / Direct3D 11 / DirectComposition");
         b.AppendLine("Legendas · " + caption.OutputMode);
         b.AppendLine("Fonte · " + (announcedDV ? (announcedHDR ? "DV + HDR anunciados" : "DV anunciado") : "sem indicação de DV pelo catálogo"));
         b.AppendLine("Vídeo · " + d.width + " × " + d.height + " · Janela " + d.areaW + " × " + d.areaH);

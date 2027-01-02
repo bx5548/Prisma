@@ -461,17 +461,30 @@
     #episodes option { background: #171720; }
     .source-head {
       margin: 34px 0 16px;
-      justify-content: space-between;
       text-shadow: 0 1px 6px #000c;
     }
     .source-head h2 { margin: 0; }
-    #searchSources { flex: 1 1 380px; max-width: 590px; }
+    #searchSources {
+      display:flex; flex-wrap:wrap; align-items:center;
+      gap:10px; max-width:780px; margin-bottom:12px;
+    }
+    #providerSlot:empty { display:none }
+    #providerSlot, #providerSlot select { max-width:100% }
+    #providerSlot select, #filterSource { height:46px }
+    #sourceQuery { display:flex; align-items:center; gap:12px; flex:1 1 410px; min-width:0 }
+    #filterSource { min-width:0; width:100% }
     #filterSource::placeholder { color: #c9cad4; }
-    #count { color: #f1f1f6; font-size: 14px; }
+    #count { color: #f1f1f6; font-size:14px; white-space:nowrap; text-shadow:0 1px 6px #000c }
     @media (max-width: 950px) {
       .film { max-width: min(100%, 560px); }
       .backdrop:after { background: linear-gradient(90deg, #090a12f2, #090a1299 66%, #090a1244); }
     }
+    #sourceTabs { display:grid; gap:10px; margin-bottom:16px }
+    #sourceTabs > div { display:flex; align-items:center; flex-wrap:wrap; gap:8px }
+    #sourceTabs strong { min-width:92px; font-size:14px; color:#c9cad4 }
+    #sourceTabs button { border-radius:24px; padding:9px 16px }
+    #sourceTabs button[aria-pressed=true] { background:#eeeaff; color:#171328 }
+    #sourceNotice { color:#eac69e; margin-bottom:12px }
     #sources {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(min(100%, 365px), 1fr));
@@ -980,13 +993,14 @@
     function supports(m, k) {
       return (m.resources || []).some((v) => (v.name || v) == k);
     }
-    async function manifests() {
+    async function manifests(failures = []) {
       return (
         await Promise.all(
           db.addons.filter(u => u !== opensubs).map(async (u) => {
             try {
               return { ...(await remote(u)), base: u.slice(0, -14) };
             } catch {
+              failures.push(new URL(u).hostname);
               return null;
             }
           }),
@@ -1039,7 +1053,7 @@
     }
     function settings() {
       view(
-        '<h2>Reprodução</h2><div class="panel"><span class="eyebrow">PRISMA 0.9.15 · WINDOWS</span><h3>Player integrado · Direct3D 11</h3><label>Modo de abertura <select id="opening"><option value="dv">Priorizar Dolby Vision</option><option value="auto">Automático do Media Foundation</option></select></label><div class="row" style="margin-top:16px"><label>Idioma padrão do áudio <select id="audioLanguage"></select></label><label>Codec de áudio padrão <select id="audioCodec"></select></label></div><p>A última faixa escolhida para cada filme ou episódio tem prioridade. Se ela não estiver disponível, o Prisma busca o idioma preferido e depois o codec. Sem correspondência, usa a faixa padrão do vídeo.</p><p>Para vídeos HEVC compatíveis, o Prisma lê o cabeçalho e solicita o perfil Dolby Vision antes da reprodução. Se a abertura falhar, tenta novamente em modo automático. A preferência vale para o próximo vídeo.</p><p>Prioridade de fontes anunciadas • Dolby Vision → Dolby Vision + HDR → HDR → demais. Durante o filme, abra Mais → Diagnóstico para conferir a faixa e a resolução. O modo de saída depende dos codecs, da fonte e do monitor.</p><p>Áudio · O modo automático prioriza o áudio espacial ativo no Windows. Em Mais, escolha a saída e o modo de áudio. Para enviar a faixa à soundbar, prefira passthrough HDMI com volume do Prisma em 100% e velocidade 1×. Ajuste o volume no receptor. Pressione A para conferir a saída e escolher a faixa.</p><p>Espaço para pausar · ← e → para saltar 10 s · F11 para tela cheia em todo o Prisma · Esc para sair da tela cheia ou voltar.</p></div>',
+        '<h2>Reprodução</h2><div class="panel"><span class="eyebrow">PRISMA 0.9.16 · WINDOWS</span><h3>Player integrado · Direct3D 11</h3><label>Modo de abertura <select id="opening"><option value="dv">Priorizar Dolby Vision</option><option value="auto">Automático do Media Foundation</option></select></label><div class="row" style="margin-top:16px"><label>Idioma padrão do áudio <select id="audioLanguage"></select></label><label>Codec de áudio padrão <select id="audioCodec"></select></label></div><p>A última faixa escolhida para cada filme ou episódio tem prioridade. Se ela não estiver disponível, o Prisma busca o idioma preferido e depois o codec. Sem correspondência, usa a faixa padrão do vídeo.</p><p>Para vídeos HEVC compatíveis, o Prisma lê o cabeçalho e solicita o perfil Dolby Vision antes da reprodução. Se a abertura falhar, tenta novamente em modo automático. A preferência vale para o próximo vídeo.</p><p>Prioridade de fontes anunciadas • Dolby Vision → Dolby Vision + HDR → HDR → demais. Durante o filme, abra Mais → Diagnóstico para conferir a faixa e a resolução. O modo de saída depende dos codecs, da fonte e do monitor.</p><p>Áudio · O modo automático prioriza o áudio espacial ativo no Windows. Em Mais, escolha a saída e o modo de áudio. Para enviar a faixa à soundbar, prefira passthrough HDMI com volume do Prisma em 100% e velocidade 1×. Ajuste o volume no receptor. Pressione A para conferir a saída e escolher a faixa.</p><p>Espaço para pausar · ← e → para saltar 10 s · F11 para tela cheia em todo o Prisma · Esc para sair da tela cheia ou voltar.</p></div>',
       );
       captionSettings();
       $("#opening").value=db.automatic?"auto":"dv";
@@ -1342,11 +1356,16 @@
         <div id="episodes" class="row"></div>
         <div class="row source-head">
           <h2>Fontes de vídeo</h2>
-          <div class="row" id="searchSources" hidden>
-            <input class="grow" id="filterSource" aria-label="Filtrar fontes" placeholder="Filtrar por qualidade, áudio, idioma ou complemento">
+        </div>
+        <div id="searchSources" hidden>
+          <div id="providerSlot"></div>
+          <div id="sourceQuery">
+            <input class="grow" id="filterSource" aria-label="Filtrar fontes" placeholder="Pesquisar nas fontes">
             <span id="count"></span>
           </div>
         </div>
+        <div id="sourceTabs" hidden></div>
+        <div id="sourceNotice" role="status" hidden></div>
         <div id="sources">Consultando complementos…</div>`,
       );
       filmInfo(x, x);
@@ -1374,7 +1393,8 @@
       };
       $("#match").disabled = true;
       fav(x);
-      const providers = manifests();
+      const failedManifests = [];
+      const providers = manifests(failedManifests);
       async function metadata(base) {
         try {
           const z = await remote(
@@ -1404,7 +1424,7 @@
       const ms = await providers;
       if (n !== screenId) return;
       let seq = 0;
-      async function sources(id, name, own = []) {
+      async function sources(id, name, own = [], original = id) {
         $("#match").disabled = false;
         const origin = {
           title: { id:x.id, type:x.type, name:x.name, poster:x.poster, base:x.base,
@@ -1415,47 +1435,75 @@
         let i = ++seq,
           el = $("#sources");
         el.textContent = "Buscando…";
+        const tabs = $("#sourceTabs"), notice = $("#sourceNotice");
+        tabs.replaceChildren();
+        tabs.hidden = notice.hidden = true;
+        const failures = [...failedManifests], unavailable = [];
         $("#searchSources").hidden = true;
         let groups = await Promise.all(
           ms
             .filter((m) => supports(m, "stream"))
             .map(async (m) => {
+              const provider = m.name || new URL(m.base).hostname;
+              const resource = m.resources.find(r => r.name === "stream");
+              const prefixes = resource?.idPrefixes || m.idPrefixes;
+              const ids = [...new Set([id, original])].filter(key =>
+                !prefixes?.length || prefixes.some(p => key.startsWith(p)));
+              if (!ids.length) return [];
               try {
-                return (
-                  (
-                    await remote(
-                      m.base +
-                        "/stream/" +
-                        x.type +
-                        "/" +
-                        enc(id).replaceAll("%3A", ":") +
-                        ".json",
-                    )
-                  ).streams || []
-                ).map((s) => ({
-                  ...s,
-                  provider: m.name || new URL(m.base).hostname,
-                }));
+                for (const key of ids) {
+                  let data;
+                  try {
+                    data = await remote(m.base + "/stream/" + x.type + "/" +
+                      enc(key).replaceAll("%3A", ":") + ".json");
+                  } catch (error) {
+                    if (key !== ids.at(-1)) continue;
+                    throw error;
+                  }
+                  const streams = data.streams || [];
+                  const usable = streams.filter(s => web(s?.url) || web(s?.externalUrl));
+                  if (usable.length < streams.length) unavailable.push(provider);
+                  if (usable.length) return usable.map(s => ({...s, provider}));
+                }
+                return [];
               } catch {
+                failures.push(provider);
                 return [];
               }
             }),
         );
         if (i != seq || n != screenId) return;
         el.replaceChildren();
+        notice.textContent = [
+          failures.length ? "Falha na consulta de " + failures.join(", ") + "." : "",
+          unavailable.length ? "Algumas fontes sem link HTTPS compatível em " + [...new Set(unavailable)].join(", ") + "." : ""
+        ].filter(Boolean).join(" ");
+        notice.hidden = !notice.textContent;
         // Only rank the provider's claims. Never force a codec or change the selected URL.
         function format(s) {
           const text = [s.name,s.title,s.description,s.behaviorHints?.filename,
-            s.streamData?.filename,s.streamData?.visualTags].flat().join(" ").normalize("NFKC");
+            s.streamData?.filename,s.streamData?.visualTags,s.streamData?.resolution,s.resolution,s.quality].flat().join(" ").normalize("NFKC").replaceAll("_"," ");
           const dv = /(?:^|[^a-z0-9])(?:dolby[ ._-]*vision|do[ ._-]?vi|dv(?:he|h1|a1|av)?)(?=$|[^a-z0-9]|hdr|2160p|[578]\b)/i.test(text);
           const hdr = /(?:^|[^a-z0-9]|dv|dovi)hdr(?:10(?:\+|plus)?)?(?=$|[^a-z0-9])/i.test(text);
-          const quality = /(?:2160p?|4k|uhd)\b/i.test(text) ? 2 : /1080p?\b/i.test(text) ? 1 : 0;
+          const resolutions = [
+            ["8K", /(?:4320p?|8k)\b/i], ["4K", /(?:2160p?|4k|uhd)\b/i],
+            ["1440p", /(?:1440p?|qhd)\b/i], ["1080p", /(?:1080[pi]?|fhd|full[ .-]?hd)\b/i],
+            ["720p", /720p?\b/i], ["576p", /576[pi]?\b/i], ["480p", /480[pi]?\b/i],
+            ["360p", /360p?\b/i], ["SD", /\bsd\b/i]
+          ];
+          const index = resolutions.findIndex(([,pattern]) => pattern.test(text));
+          const resolution = resolutions[index]?.[0] || "Não informada";
+          const quality = index < 0 ? 0 : resolutions.length - index;
+          const formats = [];
+          if (dv) formats.push("Dolby Vision");
+          if (hdr) formats.push("HDR");
+          if (!formats.length) formats.push(/\bsdr\b/i.test(text) ? "SDR" : "Não informado");
           const score = !web(s.url) ? -1 : (dv ? (hdr ? 20 : 30) : hdr ? 10 : 0) + quality;
-          return {dv,hdr,score};
+          return {dv,hdr,score,resolution,formats};
         }
         const ranked = [...(own || []), ...groups.flat()].map(s=>({s,...format(s)}))
           .sort((a,b)=>b.score-a.score);
-        for (const {s,dv,hdr} of ranked) {
+        for (const {s,dv,hdr,resolution,formats} of ranked) {
           const url = web(s.url),
             ext = web(s.externalUrl);
           if (!url && !ext) continue;
@@ -1476,6 +1524,8 @@
             lines.push((hints.videoSize / 1073741824).toFixed(2) + " GiB");
           const description = [...new Set(lines)].join("\n");
           const by = [
+            resolution === "Não informada" ? "" : resolution,
+            formats.includes("SDR") ? "SDR" : "",
             s.provider !== title ? s.provider : "",
             url ? (dv ? (hdr ? "Dolby Vision + HDR anunciados · Reproduzir" : "Dolby Vision anunciado · Reproduzir") : hdr ? "HDR anunciado · Reproduzir" : "Reproduzir") : "Abrir site externo",
           ]
@@ -1483,6 +1533,9 @@
             .join(" · ");
           const card = document.createElement(url ? "button" : "a");
           card.className = "source";
+          card.dataset.resolution = resolution;
+          card.dataset.formats = formats.join("|");
+          card.dataset.provider = s.provider || host;
           card.innerHTML =
             '<span class="body"><strong>' +
             esc(title) +
@@ -1514,18 +1567,64 @@
         if (el.children.length) {
           $("#searchSources").hidden = false;
           const filter = $("#filterSource");
+          filter.value = restore?.filter || "";
+          const cards = [...el.children];
+          let resolution = "", formatFilter = "";
+          const providers = [...new Set(cards.map(c => c.dataset.provider))];
+          const selector = document.createElement("select");
+          selector.setAttribute("aria-label","Complemento");
+          selector.add(new Option("Todos os complementos",""));
+          for (const p of providers) selector.add(new Option(p,p));
+          selector.onchange = apply;
+          $("#providerSlot").replaceChildren();
+          if (providers.length > 1) $("#providerSlot").append(selector);
+          function filterRow(label, options, matches, select) {
+            const row = document.createElement("div");
+            const heading = document.createElement("strong");
+            heading.textContent = label;
+            row.append(heading);
+            const buttons = new Map();
+            for (const key of options) {
+              if (key && !cards.some(card => matches(card,key))) continue;
+              const button = document.createElement("button");
+              button.onclick = () => { select(key); apply(); };
+              buttons.set(key,button);
+              row.append(button);
+            }
+            tabs.append(row);
+            return (pool,selected) => {
+              for (const [key,button] of buttons) {
+                const count = pool.filter(card => matches(card,key)).length;
+                button.textContent = (key || "Todos") + " · " + count;
+                button.setAttribute("aria-pressed",String(key === selected));
+              }
+            };
+          }
+          const hasResolution = (card,key) => !key || card.dataset.resolution === key;
+          const hasFormat = (card,key) => !key || card.dataset.formats.split("|").includes(key);
+          const updateResolution = filterRow("Resolução",
+            ["","8K","4K","1440p","1080p","720p","576p","480p","360p","SD","Não informada"],
+            hasResolution,key => resolution = key);
+          const updateFormat = filterRow("Formato",["","Dolby Vision","HDR","SDR","Não informado"],
+            hasFormat,key => formatFilter = key);
+          tabs.hidden = false;
           function apply() {
             const terms = filter.value.toLowerCase().trim().split(/\s+/);
-            let count = 0;
-            for (let node of el.children) {
-              const content = node.textContent.toLowerCase();
-              node.hidden = !terms.every((t) => content.includes(t));
-              if (!node.hidden) count++;
-            }
+            const pool = cards.filter(card => {
+              const content = (card.textContent + " " + card.dataset.provider).toLowerCase();
+              return (!selector.value || card.dataset.provider === selector.value)
+                && terms.every(t => content.includes(t));
+            });
+            const byFormat = pool.filter(card => hasFormat(card,formatFilter));
+            const byResolution = pool.filter(card => hasResolution(card,resolution));
+            updateResolution(byFormat,resolution);
+            updateFormat(byResolution,formatFilter);
+            const visible = new Set(byFormat.filter(card => hasResolution(card,resolution)));
+            for (const card of cards) card.hidden = !visible.has(card);
+            const count = visible.size;
             $("#count").textContent =
               count + " de " + el.children.length + " fontes";
           }
-          if (restore) filter.value = restore.filter || "";
           filter.oninput = apply;
           apply();
           if (restore && !el.querySelector(".source:not([hidden])")) {
@@ -1541,7 +1640,7 @@
           $("#searchSources").hidden ? el.scrollIntoView() : $("#searchSources").scrollIntoView({block:"center"});
         }
       }
-      if (x.type == "movie") return sources(/^tmdb:/.test(x.id) && /^tt\d+$/.test(imdb) ? imdb : x.id, x.name, meta.streams);
+      if (x.type == "movie") return sources(/^tmdb:/.test(x.id) && /^tt\d+$/.test(imdb) ? imdb : x.id, x.name, meta.streams, x.id);
       let vs = meta.videos || [];
       if (!vs.length) {
         $("#sources").textContent = "Nenhum episódio disponível.";
@@ -1563,6 +1662,7 @@
           /^tmdb:/.test(v.id) && /^tt\d+$/.test(imdb) ? imdb + ":" + (v.season ?? 1) + ":" + v.episode : v.id,
           x.name + " · T" + $("#season").value + " E" + v.episode,
           v.streams,
+          v.id,
         );
       }
       function season() {
@@ -1658,10 +1758,92 @@
         if (data.error) notice("Não foi possível abrir esta fonte. " + data.error);
       }
     });
-    function player(x) {
+    const videoFile = /\.(mkv|mp4|m4v|webm|avi|mov|ts|m2ts|wmv|mpg|mpeg)$/i;
+    function folderEntries({base, body}) {
+      const files = new Map();
+      function add(link, label) {
+        if (typeof link !== "string" || !link || link.startsWith("#")) return;
+        try {
+          const target = new URL(link, base);
+          if (!web(target.href) || target.href === base) return;
+          const file = decodeURIComponent(target.pathname.split("/").pop());
+          const name = typeof label === "string" && videoFile.test(label) ? label : file;
+          if (videoFile.test(name)) files.set(target.href, name);
+        } catch {}
+      }
+      if (/^\s*[\[{]/.test(body)) {
+        const data = JSON.parse(body);
+        const rows = data.files || data.streams || data.data?.files || data;
+        if (Array.isArray(rows)) for (const row of rows) {
+          if (typeof row === "string") add(row);
+          else if (row) add(row.url || row.href || row.link, row.filename || row.name || row.path);
+        }
+      } else {
+        const template = document.createElement("template");
+        template.innerHTML = body;
+        for (const a of template.content.querySelectorAll("a[href]"))
+          add(a.getAttribute("href"), a.textContent.trim());
+      }
+      return [...files].sort((a,b)=>a[1].localeCompare(b[1],"pt-BR",{numeric:true}));
+    }
+
+    function episodeMatch(name, id) {
+      const parts = /:(\d+):(\d+)$/.exec(id);
+      const tag = /(?:^|[^a-z0-9])(?:[st](\d+)[ ._-]*e|(\d+)x)(\d+)(?!\d)/i.exec(name);
+      return !!(parts && tag && Number(tag[1] || tag[2]) === Number(parts[1]) &&
+        Number(tag[3]) === Number(parts[2]));
+    }
+
+    let folderRequest = 0;
+    async function player(x, selected = false) {
       if (!window.chrome?.webview) return notice("Abra o Prisma.exe para usar o player integrado.");
       if (playing) return;
       if (!x.local && !web(x.url)) return notice("Use um link HTTPS direto.");
+      const request = ++folderRequest, screen = screenId;
+      if (!x.local && !selected) {
+        const path = new URL(x.url).pathname;
+        if (!videoFile.test(path) && !/\.(m3u8|mpd)$/i.test(path) &&
+            (path.endsWith("/") || x.source?.includes("📁") || /\bS\d{1,2}\b/i.test(path.replaceAll("%20"," ")))) {
+          notice("Consultando a fonte…");
+          try {
+            const listing = JSON.parse(await api("folder", x.url));
+            if (screen !== screenId || request !== folderRequest || playing) return;
+            notice("");
+            if (listing && !listing.body.trimStart().startsWith("#EXTM3U")) {
+              const files = folderEntries(listing);
+              if (!files.length) return notice("A fonte não retornou vídeos. Se a temporada estiver em processamento, tente novamente mais tarde.");
+              const matches = files.filter(([,name])=>episodeMatch(name,x.id));
+              if (matches.length === 1) x = {...x,url:matches[0][0]};
+              else {
+                const dialog = document.createElement("dialog");
+                dialog.style.cssText = "background:#241d2e;color:white;width:min(720px,85vw);max-height:75vh;border:0;border-radius:16px";
+                const close = document.createElement("button");
+                close.textContent = "Voltar";
+                close.onclick = ()=>dialog.close();
+                const heading = document.createElement("h3");
+                heading.textContent = "Escolha o vídeo para " + x.name;
+                dialog.append(close,heading);
+                for (const [url,name] of files) {
+                  const button = document.createElement("button");
+                  button.className = "source";
+                  button.style.overflowWrap = "anywhere";
+                  button.textContent = name;
+                  button.onclick = ()=>{ dialog.close(); player({...x,url},true); };
+                  dialog.append(button);
+                }
+                dialog.onclose = ()=>dialog.remove();
+                document.body.append(dialog);
+                dialog.showModal();
+                return;
+              }
+            }
+          } catch (error) {
+            if (screen === screenId && request === folderRequest)
+              notice(error instanceof SyntaxError ? "Lista de vídeos inválida." : error.message);
+            return;
+          }
+        }
+      }
       const token = ++serial;
       playing = { x, token, list:$("#sources"), scroll:scrollY, focus:document.activeElement };
       window.chrome.webview.postMessage({

@@ -1,5 +1,10 @@
 # Histórico de versões
 
+## 0.9.16 · 2 de janeiro de 2027
+
+- O Prisma lista vídeos de pastas HTTPS compatíveis e identifica episódios pela temporada e pelo número no nome do arquivo.
+- Ajustes na sincronização de áudio e vídeo com TrueHD via HDMI. Se a transmissão for interrompida, o player avisa sobre a conexão e a saída exclusiva sem trocar automaticamente para PCM.
+
 ## 0.9.15 · 30 de dezembro de 2026
 
 ### Reprodução e HDR

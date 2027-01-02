@@ -79,7 +79,17 @@ struct MpvTrack {
         return (codec == "truehd" || codec == "eac3") && profile.find("Dolby Atmos") != std::string::npos;
     }
 };
+// Keep compressed frames intact. Only the clock that is ahead waits.
+struct TrueHdClock {
+    bool videoWait = false, audioWait = false;
+    void update(double delta, bool buffering) {
+        videoWait = buffering || delta < (videoWait ? -.035 : -.150);
+        audioWait = !videoWait && delta > (audioWait ? .035 : .150);
+    }
+};
 struct MpvAudio {
+    bool trueHdHdmi = false;
+    TrueHdClock sync;
     const MpvApi &api = MpvApi::api();
     mpv_handle *handle = nullptr;
     bool exclusive = false, loaded = false, paused = true, ready = false, encoded = false, done = false;
@@ -129,6 +139,8 @@ struct MpvAudio {
         return true;
     }
     bool seek(double pos, bool correction = false) {
+        if (trueHdHdmi && correction) return false;
+        sync = {};
         primed = false;
         position = std::max(0., pos);
         if (!loaded) {
@@ -152,7 +164,8 @@ struct MpvAudio {
     }
     bool open(const std::wstring &url, const Endpoint &ep, int aid, double target, double gain, double speed,
               bool bitstream, bool stereo, uint64_t number = 0, bool onlyTrack = false,
-              const std::wstring &tlsRoots = {}, bool streaming = false) {
+              const std::wstring &tlsRoots = {}, bool streaming = false, bool trueHd = false) {
+        trueHdHdmi = bitstream && trueHd;
         sourceNumber = number;
         requestedAid = aid;
         single = onlyTrack;
@@ -200,7 +213,16 @@ struct MpvAudio {
                 return false;
             }
         }
-        if (streaming) {
+        if (trueHdHdmi) {
+            // SPDIF is selected independently of the normal decoder list.
+            // Do not let libmpv reopen the track with a PCM decoder on AO failure.
+            if (!option("audio-spdif", "truehd") || !option("ad", "-") ||
+                !option("audio-buffer", "0.5") || !option("cache", "yes") ||
+                !option("cache-secs", "8") || !option("demuxer-readahead-secs", "8") ||
+                !option("cache-pause", "yes") || !option("cache-pause-initial", "yes") ||
+                !option("cache-pause-wait", "2"))
+                return false;
+        } else if (streaming) {
             // When a server ignores Range we cannot rewind the next track
             // to the video clock. Keep the demuxer close to that clock.
             option("cache", "no");
@@ -224,7 +246,7 @@ struct MpvAudio {
             return false;
         if (!volume(gain) || !set("speed", speed))
             return false;
-        api.request_log_messages(handle, "warn");
+        api.request_log_messages(handle, trueHdHdmi ? "v" : "warn");
         auto source = utf8(file);
         const char *args[] = {"loadfile", source.c_str(), "replace", nullptr};
         return api.command_async(handle, 1, args) >= 0;
@@ -311,7 +333,7 @@ struct MpvAudio {
     }
     // Media Engine is the master clock. Correct small drift gradually and
     // seek after discontinuities. Bitstreams must always run at exactly 1x.
-    HRESULT tick(double video, bool hold, double duration) {
+    HRESULT tick(double video, bool hold, double duration, bool waitingForAudio = false) {
         const auto now = GetTickCount64();
         for (int i = 0; i < 128; i++) {
             auto *ev = api.wait_event(handle, 0);
@@ -340,12 +362,16 @@ struct MpvAudio {
                 progress = now;
                 readTracks();
                 const int wanted = wantedId();
+                if (trueHdHdmi && std::none_of(tracks.begin(), tracks.end(), [wanted](const MpvTrack &t) {
+                        return t.id == wanted && t.codec == "truehd";
+                    }))
+                    return MF_E_INVALIDMEDIATYPE;
                 if (!ensureTrack(wanted))
                     return MF_E_INVALIDMEDIATYPE;
                 selected = wanted;
                 loaded = true;
                 sequential = get("seekable") == "no";
-                const double desired = pendingSeek || hold ? position : video;
+                const double desired = pendingSeek || hold || trueHdHdmi ? position : video;
                 if (sequential)
                     pendingSeek = false;
                 else if ((pendingSeek || std::abs(desired - position) > .12) && !seek(desired))
@@ -370,9 +396,23 @@ struct MpvAudio {
         // A new track may already be a few packets ahead. Let the picture
         // catch up without seeking or time-stretching compressed audio.
         bool ahead = sequential && previous > video + .10;
+        if (trueHdHdmi) {
+            const auto format = get("audio-out-params/format");
+            if (!format.empty() && format != "spdif-truehd")
+                return AUDCLNT_E_UNSUPPORTED_FORMAT;
+            if (waitingForAudio) hold = false;
+            if (!hold && primed) {
+                double audio = 0;
+                const bool valid = api.get_property(handle, "audio-pts", MPV_FORMAT_DOUBLE, &audio) >= 0 &&
+                                   std::isfinite(audio);
+                sync.update(valid ? audio - video : 0., get("paused-for-cache") == "yes" ||
+                            format.empty() || (ready && !valid));
+            }
+            ahead = sync.audioWait || format.empty() || !primed;
+        }
         if (!pause(hold || ahead))
             return E_FAIL;
-        if (hold || ahead)
+        if (hold || (ahead && (!trueHdHdmi || sync.audioWait)))
             progress = now;
         if (now < switchingUntil)
             return S_OK;
@@ -425,7 +465,7 @@ struct MpvAudio {
             if (ready && std::abs(pts - previous) > .002)
                 progress = now;
             previous = pts;
-            if (!hold && now > lastSeek + 900 && now > lastTune + 250 && get("seeking") != "yes") {
+            if (!trueHdHdmi && !hold && now > lastSeek + 900 && now > lastTune + 250 && get("seeking") != "yes") {
                 double drift = pts - video;
                 lastTune = now;
                 if (!sequential && std::abs(drift) > .20) {
@@ -440,7 +480,7 @@ struct MpvAudio {
                 }
             }
         }
-        return now > progress + 5000 ? HRESULT_FROM_WIN32(ERROR_TIMEOUT) : S_OK;
+        return now > progress + (trueHdHdmi ? 20000 : 5000) ? HRESULT_FROM_WIN32(ERROR_TIMEOUT) : S_OK;
     }
 };
 } // namespace sound

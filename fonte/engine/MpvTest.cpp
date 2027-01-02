@@ -20,6 +20,24 @@ int main() {
     joc.codec = "aac";
     assert(!joc.atmos() && !thd.atmos());
     MpvAudio player;
+    TrueHdClock clock;
+    clock.update(-.22, false);
+    assert(clock.videoWait && !clock.audioWait);
+    clock.update(-.08, false);
+    assert(clock.videoWait);
+    clock.update(-.02, false);
+    assert(!clock.videoWait);
+    clock.update(.22, false);
+    assert(clock.audioWait && !clock.videoWait);
+    clock.update(.08, false);
+    assert(clock.audioWait);
+    clock.update(.02, false);
+    assert(!clock.audioWait);
+    clock.update(0, true);
+    assert(clock.videoWait && !clock.audioWait);
+    player.trueHdHdmi = true;
+    assert(!player.seek(30, true) && !player.pendingSeek);
+    player.trueHdHdmi = false;
     // Same codec and language, sparse container numbers, different mpv IDs.
     player.tracks = {{1, 15, "ac3", "chi", ""}, {4, 3, "ac3", "chi", ""}};
     assert(player.idForSource(3, 1) == 4);

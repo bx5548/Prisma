@@ -302,6 +302,7 @@ struct Track {
     int aid = 0;
 };
 
+constexpr HRESULT trueHdHdmiError = HRESULT(0x8004A701u);
 struct Player {
     mpv_handle *videoPlayer = nullptr;
     ComPtr<IPropertyStore> networkConfig;
@@ -1109,7 +1110,7 @@ struct Player {
     // A remote audio reader opens its own connection. Keep the master
     // clock at the requested position until that reader can start there.
     HRESULT bufferAudio() {
-        if (!remote || (!mpv && !decoded) || !std::isfinite(engine->GetDuration()) ||
+        if ((!remote && !(mpv && mpv->trueHdHdmi)) || (!mpv && !decoded) || !std::isfinite(engine->GetDuration()) ||
             engine->GetDuration() <= 0 || (!bufferingAudio && (audioResumeAt || engine->IsPaused())))
             return S_OK;
         if (!engine->IsPaused())
@@ -1121,6 +1122,8 @@ struct Player {
     bool audioBuffered() const {
         if (mpv)
             return GetTickCount64() >= mpv->switchingUntil && mpv->primed &&
+                   (!mpv->trueHdHdmi || (!mpv->sync.videoWait &&
+                    mpv->get("audio-out-params/format") == "spdif-truehd")) &&
                    mpv->get("seeking") != "yes" && mpv->get("paused-for-cache") != "yes";
         if (decoded)
             return decoded->prepared && !decoded->syncing;
@@ -1133,8 +1136,11 @@ struct Player {
         verifyingPCM = false;
         events->dirty = true;
         int ep = defaultDevice();
+        const bool hdmiCandidate = haveAudio && requested.source.codec == sound::Codec::truehd &&
+                                   wantsHDMI(ep) && gain == 1 && speed == 1;
+        if (hdmiCandidate && sharedOnly) return trueHdHdmiError;
         if (!started && ep && haveAudio && devices[ep].display && sound::occupied(devices[ep]))
-            return AUDCLNT_E_DEVICE_IN_USE;
+            return hdmiCandidate ? trueHdHdmiError : AUDCLNT_E_DEVICE_IN_USE;
         if (haveAudio && ep && (headphones || autoSpatial(ep, requested))) {
             const auto codec = requested.source.codec;
             if (skipSpatial)
@@ -1157,21 +1163,24 @@ struct Player {
             return haveAudio ? pcm(L"Sem saída WASAPI") : S_OK;
         // No parallel Media Foundation sound. Avoid muting the entire
         // process mixer session, which can also silence shared WASAPI.
+        const bool strict = hdmiCandidate && !skipSpatial && wantBitstream();
         if (FAILED(selectMF(2, MAXDWORD)))
-            return pcm(L"Falha ao separar a faixa");
+            return strict ? trueHdHdmiError : pcm(L"Falha ao separar a faixa");
         if (FAILED(engine->SetMuted(FALSE)))
-            return pcm(L"Falha no controle de áudio");
+            return strict ? trueHdHdmiError : pcm(L"Falha no controle de áudio");
         bool bitstream = false;
-        if (!headphones && !skipSpatial) bitstream = wantBitstream();
+        if (!headphones && !skipSpatial) bitstream = hdmiCandidate ? strict : wantBitstream();
         if (bitstream && !separateAudio)
             releaseExclusiveEndpoint(ep);
         int aid = haveAudio ? audioId(requested) : 0;
         actual = ep;
         mpv = std::make_unique<sound::MpvAudio>();
         if (!mpv->open(urlPath, devices[ep], aid, target, gain, speed, bitstream, forcePCM || stereoRetry,
-                       requested.source.number, audioCount == 1, remote ? audioTrust.file() : L"", streamingMKV)) {
+                       requested.source.number, audioCount == 1, remote ? audioTrust.file() : L"", streamingMKV,
+                       strict)) {
             auto why = mpv->detail.empty() ? L"libmpv indisponível" : mpv->detail;
             mpv.reset();
+            if (strict) return trueHdHdmiError;
             if (bitstream) {
                 trackFallback = true;
                 return route(target);
@@ -1192,7 +1201,13 @@ struct Player {
                           engine->GetReadyState() < MF_MEDIA_ENGINE_READY_HAVE_FUTURE_DATA;
         bool loaded = mpv->loaded;
         const auto previousSeek = mpv->seekSerial;
-        HRESULT hr = mpv->tick(engine->GetCurrentTime(), hold, engine->GetDuration());
+        const bool catchingUp = mpv->trueHdHdmi && bufferingAudio && mpv->sync.videoWait && !engine->IsSeeking();
+        HRESULT hr = mpv->tick(engine->GetCurrentTime(), hold, engine->GetDuration(), catchingUp);
+        if (mpv->trueHdHdmi) {
+            if (FAILED(hr)) return trueHdHdmiError;
+            if (!hold && !bufferingAudio && mpv->sync.videoWait)
+                CHECK(bufferAudio());
+        }
         if (!loaded && mpv->loaded)
             syncAudioTracks();
         if (FAILED(hr)) {
@@ -1288,7 +1303,8 @@ struct Player {
         haveAudio = true;
         const double targetTime = engine->GetCurrentTime();
         events->dirty = true;
-        if (reuse && mpv->exclusive == wantBitstream() &&
+        if (reuse && !mpv->trueHdHdmi && !(mpv->exclusive && t.source.codec == sound::Codec::truehd) &&
+            mpv->exclusive == wantBitstream() &&
             mpv->switchTrack(audioId(requested), requested.source.number, targetTime)) {
             mode = L"Preparando faixa de áudio";
             detail.clear();
@@ -1481,6 +1497,8 @@ struct Player {
             CHECK(bufferAudio());
         }
         CHECK(updateAudio());
+        if (bufferingAudio && mpv && mpv->trueHdHdmi && GetTickCount64() >= audioResumeAt && !audioBuffered())
+            return trueHdHdmiError;
         if (audioResumeAt && (GetTickCount64() >= audioResumeAt || (bufferingAudio && audioBuffered()))) {
             audioResumeAt = 0;
             bufferingAudio = false;
@@ -1648,7 +1666,29 @@ API int PR_Label(Player *p, int index, int device, wchar_t *text, int size) {
     lstrcpynW(text, t.name.c_str(), size);
     return t.kind + (t.selected ? 16 : 0);
 }
+#include <audiopolicy.h>
+// Only on explicit request. Never touch the endpoint, mute flag or another application.
+static HRESULT restoreMixer(Player *p) {
+    int ep = p->defaultDevice();
+    if (!ep) return E_FAIL;
+    auto en = sound::enumerator();
+    if (!en) return E_FAIL;
+    ComPtr<IMMDevice> device;
+    CHECK(en->GetDevice(p->devices[ep].id.c_str(), &device));
+    ComPtr<IAudioSessionManager> manager;
+    CHECK(device->Activate(__uuidof(IAudioSessionManager), CLSCTX_ALL, nullptr,
+                           reinterpret_cast<void **>(manager.GetAddressOf())));
+    ComPtr<ISimpleAudioVolume> mixer;
+    CHECK(manager->GetSimpleAudioVolume(nullptr, 0, &mixer));
+    BOOL muted = FALSE;
+    float level = 0;
+    CHECK(mixer->GetMute(&muted));
+    CHECK(mixer->GetMasterVolume(&level));
+    if (muted || level != 0) return S_FALSE;
+    return mixer->SetMasterVolume(.25f, nullptr);
+}
 API HRESULT PR_Command(Player *p, int op, double value) {
+    if (op == 9 && !p->videoPlayer) return restoreMixer(p);
     if (p->videoPlayer) {
         try { return videoCommand(*p, op, value); }
         catch (...) { return E_FAIL; }
